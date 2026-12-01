@@ -13,6 +13,7 @@ from utility import (
     fetch_working_set,
     get_picks_for_date,
     get_tims_players,
+    put_schedule,
     put_working_set,
     save_to_db,
 )
@@ -117,6 +118,56 @@ def test_fetch_working_set_unwraps_jsonb_payloads(mock_request):
     assert mock_request.call_args_list[0].kwargs == {"eq": ("date", "2026-10-11")}
     assert mock_request.call_args_list[1].args == (f"Working-Teams-{ENV}",)
     assert mock_request.call_args_list[2].args == (f"Working-Goalies-{ENV}",)
+
+
+@patch("utility.exponential_backoff_supabase_request")
+def test_put_schedule_posts_one_row_per_game(mock_request):
+    """Each game lands as a flat row; the wipe comes from the unscoped POST."""
+    games = [
+        {
+            "id": 500001,
+            "startTimeUTC": "2026-12-01T23:00:00Z",
+            "homeTeam": {"id": 1, "abbrev": "TOR"},
+            "awayTeam": {"id": 2, "abbrev": "EDM"},
+        },
+        {
+            "id": 500002,
+            "startTimeUTC": "2026-12-02T02:00:00Z",
+            "homeTeam": {"id": 3, "abbrev": "MTL"},
+            "awayTeam": {"id": 4, "abbrev": "VAN"},
+        },
+    ]
+
+    put_schedule("2026-12-01", games)
+
+    mock_request.assert_called_once_with(
+        f"Schedule-{ENV}",
+        method="post",
+        json_data=[
+            {
+                "date": "2026-12-01",
+                "game_id": 500001,
+                "start_time_utc": "2026-12-01T23:00:00Z",
+                "home_abbr": "TOR",
+                "away_abbr": "EDM",
+            },
+            {
+                "date": "2026-12-01",
+                "game_id": 500002,
+                "start_time_utc": "2026-12-02T02:00:00Z",
+                "home_abbr": "MTL",
+                "away_abbr": "VAN",
+            },
+        ],
+    )
+
+
+@patch("utility.exponential_backoff_supabase_request")
+def test_put_schedule_empty_slate_wipes_the_table(mock_request):
+    """An empty games list posts no rows, leaving the UI strip hidden."""
+    put_schedule("2026-12-01", [])
+
+    mock_request.assert_called_once_with(f"Schedule-{ENV}", method="post", json_data=[])
 
 
 @patch("utility.exponential_backoff_request")

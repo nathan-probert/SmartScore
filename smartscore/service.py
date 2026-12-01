@@ -29,6 +29,7 @@ from utility import (
     get_season_id,
     get_season_pick_pct,
     get_tims_players,
+    put_schedule,
     put_working_set,
     save_to_db,
     schedule_run,
@@ -113,7 +114,23 @@ def get_teams(data):
     else:
         schedule_run(start_times)
 
+    publish_schedule(games)
+
     return teams
+
+
+def publish_schedule(games):
+    """Publish today's schedule rows for the frontend games strip (best-effort).
+
+    The Schedule-{ENV} table only feeds the UI's games strip, so a failed
+    write logs and returns instead of failing the picks run: the strip just
+    renders nothing for the day. Publishing also on an empty slate wipes the
+    table, which is how the UI knows to hide the strip on off days.
+    """
+    try:
+        put_schedule(get_date(), games)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Could not publish the schedule table: {e}")
 
 
 def enrich_teams(teams):
