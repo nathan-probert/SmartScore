@@ -21,9 +21,11 @@ from service import (
     get_players_from_team,
     get_published_picks,
     get_schedule_slate_pairs,
+    get_teams,
     load_working_set,
     merge_injury_data,
     merge_players_and_teams,
+    publish_schedule,
     resolve_team_names,
     save_working_set,
     send_emails,
@@ -616,6 +618,55 @@ def test_backfill_dates_deletes_postponed_games(mock_client, mock_get_unscored_d
 
 def _schedule(*games):
     return {"gameWeek": [{"games": list(games)}]}
+
+
+def _game(game_id, start_utc, home_abbr, away_abbr):
+    return {
+        "id": game_id,
+        "startTimeUTC": start_utc,
+        "season": "20262027",
+        "homeTeam": {"id": 1, "abbrev": home_abbr, "placeName": {"default": home_abbr}},
+        "awayTeam": {"id": 2, "abbrev": away_abbr, "placeName": {"default": away_abbr}},
+    }
+
+
+@patch("service.publish_schedule")
+@patch("service.schedule_run")
+def test_get_teams_schedules_rules_and_publishes_the_schedule(mock_schedule_run, mock_publish):
+    """Game start times feed the EventBridge rules AND the frontend strip."""
+    games = [_game(500001, "2026-12-01T23:00:00Z", "TOR", "EDM")]
+
+    teams = get_teams(_schedule(*games))
+
+    assert len(teams) == 2
+    assert teams[0].team_abbr == "TOR" and teams[0].home
+    assert teams[1].team_abbr == "EDM" and not teams[1].home
+    mock_schedule_run.assert_called_once_with({"2026-12-01T23:00:00Z"})
+    mock_publish.assert_called_once_with(games)
+
+
+@patch("service.put_schedule")
+@patch("service.get_date", return_value="2026-12-01")
+@patch("service.schedule_run")
+@patch("service.logger")
+def test_publish_schedule_write_failure_does_not_kill_the_run(mock_logger, mock_schedule_run, mock_get_date, mock_put):
+    """The schedule table only feeds the UI strip; a failed write must not fail picks."""
+    mock_put.side_effect = RuntimeError("supabase down")
+
+    publish_schedule([{"id": 1}])
+
+    mock_put.assert_called_once_with("2026-12-01", [{"id": 1}])
+    assert mock_logger.error.called
+
+
+@patch("service.put_schedule")
+@patch("service.get_date", return_value="2026-12-01")
+@patch("service.logger")
+def test_publish_schedule_empty_slate_still_wipes(mock_logger, mock_get_date, mock_put):
+    """No games today publishes nothing, wiping yesterday's rows."""
+    publish_schedule([])
+
+    mock_put.assert_called_once_with("2026-12-01", [])
 
 
 def test_resolve_team_names_maps_abbreviations_to_place_names():

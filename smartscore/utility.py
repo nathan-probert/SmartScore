@@ -190,6 +190,29 @@ def put_working_set(date, players=None, teams=None, goalies=None):
         exponential_backoff_supabase_request(table_name, method="post", json_data=payload)
 
 
+def put_schedule(date, games):
+    """Publish the day's NHL schedule rows for the frontend games strip.
+
+    Each row is one game: the UI needs only the start time and team
+    abbreviations (it derives the logo URLs from the abbreviations), keyed
+    by the NHL game id. Full wipe then post (the shared writer wipes on an
+    unscoped POST), so a same-day re-run refreshes in place -- and an empty
+    ``games`` list (no games today) leaves the table empty, which is the
+    signal the UI uses to hide the strip.
+    """
+    payload = [
+        {
+            "date": date,
+            "game_id": game["id"],
+            "start_time_utc": game["startTimeUTC"],
+            "home_abbr": game["homeTeam"]["abbrev"],
+            "away_abbr": game["awayTeam"]["abbrev"],
+        }
+        for game in games
+    ]
+    exponential_backoff_supabase_request(f"Schedule-{ENV}", method="post", json_data=payload)
+
+
 def fetch_working_set(date):
     """The lean (players, teams, goalies) slices persisted for ``date``."""
     player_rows = exponential_backoff_supabase_request(f"Working-Players-{ENV}", eq=("date", date))
