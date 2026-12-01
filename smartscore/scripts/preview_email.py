@@ -17,6 +17,7 @@ if __name__ == "__main__":
             "stat": 0.184747323393822,
             "tims": "3",
             "team_name": "Vancouver",
+            "game_url": "https://www.nhl.com/gamecenter/van-vs-edm/2026/01/29/2025020500",
             "tgpg": 2.5849,
             "otga": 3.54716,
             "injury_status": "HEALTHY",

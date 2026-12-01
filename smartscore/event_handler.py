@@ -8,6 +8,7 @@ from ml_picks_kick import relay_game_kick
 from nhl_lineups import get_nhl_com_lineups, get_rotowire_lineups
 from player_archive import save_player_snapshots
 from service import (
+    attach_game_links,
     backfill_dates,
     build_goalies_with_team_id,
     build_slate_pairs,
@@ -623,7 +624,7 @@ def handle_emails(event, context):
     Returns:
         dict: A dictionary containing status code.
     """
-    picks = choose_picks(event.get("players") or get_published_picks())
+    picks = attach_game_links(choose_picks(event.get("players") or get_published_picks()))
     if not picks:
         # A failed/racing publish can briefly leave Picks empty. Failing the
         # NotifyUsers execution is not useful; log loudly and skip this send.
