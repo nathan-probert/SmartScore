@@ -50,6 +50,11 @@ daily kicks (unchanged schedule, ~15/day):
   Player-Snapshots-prod (live) + ML-Daily-Features-prod (small)
     -> build_frame + add_projected_lineup_features + add_rank_features
     -> ensemble -> stat patch on Picks-{env}
+
+self-heal (ml-picks.yml's nightly gate step): a kick whose slate date has
+no ML-Daily-Features-prod rows runs the nightly pass FIRST for that date
+(one PostgREST read gates it), then picks - so a dropped cron (2026-12-01)
+no longer breaks a slate day. On a healthy day the gate skips in seconds.
 ```
 
 ## What moved where vs the old flow

@@ -25,7 +25,7 @@ on:
         required: false
         default: false
       run_nightly:
-        description: 'Also run the nightly ledger pass (pull/backfill/features/push). With the `date` input set it publishes THAT slate (the repair path for a missed cron), then the picks job runs for the same date'
+        description: 'Also run the nightly ledger pass (pull/backfill/features/push). With the `date` input set it publishes THAT slate (the repair path for a missed cron), then the picks job runs for the same date. NOTE: a kick or plain dispatch self-heals automatically now (the nightly gate publishes a missing slate date) - run_nightly is only needed to force a re-publish of an existing date'
         type: boolean
         required: false
         default: false
@@ -68,14 +68,14 @@ concurrency:
 jobs:
   picks:
     runs-on: ubuntu-latest
-    # When the nightly pass runs in the SAME workflow (a manual repair
-    # dispatch with run_nightly=true), picks must wait for it: the pass
-    # publishes exactly the feature rows the picks pass reads, and racing it
-    # re-creates the "ML-Daily-Features-prod has no rows for <date>" failure
-    # the dispatch is meant to repair. On the per-kick path the nightly job
-    # is skipped (schedule/repository_dispatch) - and `needs` on a skipped
-    # job would skip picks too, hence always() + the skipped/success
-    # whitelist (a FAILED nightly blocks picks: there is nothing to read).
+    # picks ALWAYS needs nightly now: on a healthy day nightly is just the
+    # gate step (one PostgREST read that skips the ledger pass) and picks
+    # starts seconds later; when the gate finds no rows for the slate date
+    # (a missed cron), nightly publishes them first and picks runs after -
+    # no race against the publish it depends on. `needs` on a job whose
+    # publish was skipped still yields success; a FAILED nightly (the
+    # self-heal's own publish broke) blocks picks: there is nothing to
+    # read. Hence always() + the skipped/success whitelist.
     needs: [nightly]
     # One condition, not two (a second `if:` key would silently be dropped
     # as a duplicate YAML key):
@@ -323,13 +323,18 @@ jobs:
   # fails, the kicks fall back per player to the last published feature row
   # (warn + continue). docs/ml-ledger-runbook.md.
   nightly:
-    # ONLY the schedule fires this job. The per-game kicks
-    # (repository_dispatch) and manual dispatches run the `picks` job
-    # alone: the nightly re-reads the whole ledger (~6 min) and would sit
-    # in the workflow's concurrency queue ahead of kicked stat patches -
-    # prediction freshness for a job that only needs to run once a night.
-    # To run it by hand: workflow_dispatch with run_nightly=true.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_nightly == true)
+    # The schedule fires the UNGATED ledger pass. Kicks (repository_dispatch)
+    # and manual dispatches fire it as a SELF-HEAL: the gate step (one cheap
+    # PostgREST read, no checkout) runs the pass only when the slate date has
+    # no ML-Daily-Features-prod rows yet - i.e. when the picks job it feeds
+    # would otherwise fail loudly ("no rows for <date>") because the cron was
+    # dropped (the 2026-12-01 cron never fired). On a healthy day every
+    # kick's nightly job is one API read that skips in seconds; the old
+    # schedule-only design's concern (the nightly's ~6 min ledger read
+    # sitting in the queue ahead of kicked stat patches) now only applies on
+    # a broken day, where the first kick pays ~3 min to publish and then
+    # picks. docs/ml-ledger-runbook.md.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -339,18 +344,68 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       ML_STORAGE_BUCKET: ${{ secrets.ML_STORAGE_BUCKET || 'ml-artifacts' }}
     steps:
+      - name: 'Gate: does the slate date already have feature rows?'
+        id: gate
+        env:
+          # The SAME date resolution the picks job uses ("Resolve the slate
+          # date (ET)"): dispatch input > kick payload > ET-today.
+          DISPATCH_DATE: ${{ inputs.date || github.event.client_payload.date }}
+          # schedule (the nightly proper) + an explicit run_nightly dispatch
+          # (the manual repair) are UNGATED passes; everything else is gated.
+          UNGATED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_nightly == true) }}
+        run: |
+          DATE="${DISPATCH_DATE:-$(TZ=America/Toronto date +%F)}"
+          if [ "$UNGATED" = "true" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "publish_date=${DISPATCH_DATE}" >> "$GITHUB_OUTPUT"
+            echo "ungated ledger pass (publish_daily_features date=${DISPATCH_DATE:-tomorrow ET, default})"
+            exit 0
+          fi
+          # Self-heal path: publish THIS run's slate date only when the
+          # nightly never did. A failed read runs the pass anyway
+          # (fail-safe): the pass is an idempotent upsert, and blocking
+          # picks on a transient API blip would be worse than a redundant
+          # one.
+          ROWS=""
+          for _ in 1 2 3; do
+            ROWS=$(curl -sf --max-time 20 \
+              "${SUPABASE_URL}/rest/v1/ML-Daily-Features-prod?select=date&date=eq.${DATE}&limit=1" \
+              -H "apikey: ${SUPABASE_API_KEY}" \
+              -H "Authorization: Bearer ${SUPABASE_API_KEY}") && break
+            sleep 5
+          done
+          # PostgREST answers exactly "[]" for no match; no jq dependency.
+          if [ -n "$ROWS" ] && [ "$ROWS" != "[]" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "ML-Daily-Features-prod already has rows for ${DATE} - ledger pass skipped"
+          else
+            if [ -z "$ROWS" ]; then
+              echo "::warning::features-table read failed - running the ledger pass anyway (fail-safe)"
+            fi
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "publish_date=${DATE}" >> "$GITHUB_OUTPUT"
+            echo "ML-Daily-Features-prod has no rows for ${DATE} - running the ledger pass before picks"
+          fi
+
+      # Everything below only runs when the gate says the pass is needed;
+      # on a healthy day the job ends here having spent seconds, no runner
+      # setup.
       - name: Checkout code
+        if: steps.gate.outputs.publish == 'true'
         uses: actions/checkout@v6
 
       - name: Set up Python
+        if: steps.gate.outputs.publish == 'true'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Install uv
+        if: steps.gate.outputs.publish == 'true'
         uses: astral-sh/setup-uv@v5
 
       - name: Cache uv
+        if: steps.gate.outputs.publish == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/setup-uv-cache
@@ -359,18 +414,22 @@ jobs:
             uv-${{ runner.os }}-
 
       - name: Install dependencies
+        if: steps.gate.outputs.publish == 'true'
         run: uv sync --frozen --no-dev
 
       # The ledger split+publish (backfill through yesterday, features for
-      # tomorrow ET, ML-Daily-Features upsert, changed-season upload).
-      # --date is left at the default (tomorrow ET): the morning kicks
-      # predict tomorrow's slate with these features. A workflow_dispatch
-      # that supplies the `date` input publishes THAT slate instead - the
-      # repair path for a missed cron: a skipped scheduled run never
-      # publishes its date, and publish_daily_features can only compute
-      # "tomorrow in ET" on its own (e.g. the 2026-12-01 cron never fired,
-      # so 2026-12-02's kicks had no feature rows to read).
+      # the slate date, ML-Daily-Features upsert, changed-season upload).
+      # The date resolution per path:
+      #  * schedule / run_nightly dispatch - inputs.date when supplied,
+      #    else the default (tomorrow ET): the morning kicks predict
+      #    tomorrow's slate with these features;
+      #  * self-heal (a kick or plain dispatch whose slate date has no
+      #    rows) - the gate's resolved DATE: publish_daily_features can
+      #    only compute "tomorrow in ET" on its own, so a missing TODAY
+      #    must be named explicitly (2026-12-01's cron never fired and
+      #    2026-12-02's kicks had no rows to read).
       - name: Pull ledger, backfill, publish daily features, push
+        if: steps.gate.outputs.publish == 'true'
         run: |
           DATE_ARGS=()
           if [ -n "$PUBLISH_DATE" ]; then
@@ -378,6 +437,7 @@ jobs:
           fi
           uv run --with lightgbm==4.7.0 python smartscore/scripts/backtrack/publish_daily_features.py --env prod "${DATE_ARGS[@]}"
         env:
-          # Empty on schedule/repository_dispatch (publish stays on the
-          # tomorrow-ET default); the dispatch `date` on a manual repair run.
-          PUBLISH_DATE: ${{ inputs.date }}
+          # Empty on schedule (publish stays on the tomorrow-ET default),
+          # the dispatch `date` on a manual repair run, the gate-resolved
+          # slate date on the kicks' self-heal path.
+          PUBLISH_DATE: ${{ steps.gate.outputs.publish_date }}
