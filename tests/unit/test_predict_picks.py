@@ -858,6 +858,54 @@ def test_refresh_is_idempotent_and_skips_load_with_warm_schedule(monkeypatch, tm
 # ----------------------------------------------------------- pick assembly
 
 
+def test_site_top_picks_follows_the_published_stat():
+    """UI parity (the 2026-12-03 group-3 lesson): the Historic-Picks pick is
+    the highest PUBLISHED stat (calibrated probability), NOT the ensemble
+    rank percentile - the two order a group differently exactly when one
+    member's score spikes, which is what let the site's Top Picks panel show
+    one player while the record saved another."""
+    sim = pd.DataFrame(
+        {
+            "date": [ON_DATE] * 3,
+            "player_id": [1, 2, 3],
+            "name": ["steady", "spike", "other"],
+            "team_name": ["T", "T", "T"],
+            "tims": [3, 3, 2],
+            "prob": [0.300, 0.303, 0.500],
+            "ensemble": [0.889, 0.556, 0.900],
+            "injury_status": [None, None, None],
+        }
+    )
+    picks = mod.site_top_picks(sim)
+    row_map = dict(zip(picks["tims"], picks["player_id"]))
+    # group 3: the 0.303 spike wins on prob even though the ensemble
+    # percentile prefers the steady player; group 2 is trivial
+    assert row_map == {2: 3, 3: 2}
+
+
+def test_site_top_picks_skips_injured_like_the_ui():
+    """The UI's Top Picks panel skips INJURIED members
+    (find(p => p.injury_status !== 'INJURIED'), falling back to the group's
+    top row when everyone is injured) - the record applies the same rule."""
+    sim = pd.DataFrame(
+        {
+            "date": [ON_DATE] * 5,
+            "player_id": [1, 2, 3, 4, 5],
+            "name": ["hurt-top", "healthy", "hurt-a", "hurt-b", "hurt-c"],
+            "team_name": ["T"] * 5,
+            "tims": [3, 3, 2, 2, 2],
+            "prob": [0.900, 0.200, 0.700, 0.600, 0.500],
+            "ensemble": [0.9, 0.5, 0.9, 0.8, 0.7],
+            "injury_status": ["INJURIED", "HEALTHY", "INJURIED", "INJURIED", "INJURIED"],
+        }
+    )
+    picks = mod.site_top_picks(sim)
+    row_map = dict(zip(picks["tims"], picks["player_id"]))
+    # tims 3: the injured 0.900 leader is skipped for the healthy 0.200;
+    # tims 2: EVERY member is injured -> the UI's fallback (top stat overall)
+    assert row_map == {3: 2, 2: 3}
+
+
 def test_pick_rows_one_per_group_and_order():
     frame = pd.DataFrame(
         {
@@ -950,10 +998,10 @@ def test_handler_ambiguous_slate_malformed_picks_output_fails(env_vars, predicti
     primary output and deliberately runs first."""
     fake_s3(monkeypatch, make_bundle(today=datetime.date.today().isoformat()))
 
-    def _only_one_group(sim, col):
+    def _only_one_group(sim):
         return sim[sim["tims"] == 1].head(1)
 
-    monkeypatch.setattr("run_daily_picks.model.daily_picks", _only_one_group)
+    monkeypatch.setattr("run_daily_picks.site_top_picks", _only_one_group)
     with pytest.raises(RuntimeError, match="3 picks"):
         mod.handler({"date": ON_DATE}, None)
     # the stat fill DID land before the output shape failed

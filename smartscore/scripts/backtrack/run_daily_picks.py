@@ -75,8 +75,13 @@ Owner rules this script implements (docs/ml-picks-runbook.md):
     from its OWN state payload, and NotifyUsers' handle_emails derives the
     email picks via choose_picks from the PUBLISHED FULL slate rows - so
     the 3-row wipe publication actively worked against both).
-  * it picks one player per tims group (model.daily_picks' rule, applied by
-    the ensemble's mean within-group rank percentile) for the top-3 OUTPUT.
+  * it picks one player per tims group for the top-3 OUTPUT with the SAME
+    rule the site's Top Picks panel applies (site_top_picks below): the
+    highest PUBLISHED stat (calibrated scoring probability) among the
+    group's non-INJURIED members, so the Historic-Picks record can never
+    disagree with what the UI shows (the old ensemble-rank-percentile rule
+    could: prob and rank percentile order a group differently whenever one
+    member's score spikes).
 
 Manual trigger: the workflow's ``date`` input (or ``--date YYYY-MM-DD``)
 overrides ET-today; ``dry``/``--dry`` skips the Picks write (smoke run).
@@ -771,8 +776,11 @@ def ensemble_scores(bundle, frame):
     ranks = sim.groupby(["date", "tims"])[["hgb", "lgbm", "logreg"]].rank(pct=True)
     sim["ensemble"] = ranks.mean(axis=1)
     # Actual scoring probability: mean of the members' native probabilities.
-    # The ensemble percentile above remains the ranking key, so picks are
-    # unchanged; only the published value moves from a rank to a probability.
+    # Since the UI-parity pick rule (site_top_picks) this is BOTH the published
+    # stat AND the pick selector - what the site's Top Picks panel sorts on is
+    # exactly what Historic-Picks records. The ensemble percentile above stays
+    # computed for the backtrack evaluation's member diagnostics; it no longer
+    # drives the daily pick.
     sim["prob"] = sim[["hgb", "lgbm", "logreg"]].mean(axis=1)
     calibrator = bundle.get("calibrator") if isinstance(bundle, dict) else None
     if calibrator is not None:
@@ -810,9 +818,10 @@ def stat_value(prob):
     stage. Returns None when the prediction is not finite (a NaN must never
     PATCH a number into the column).
 
-    The ranking is deliberately NOT derived from this value: picks are selected
-    on the ensemble rank percentile (see ``ensemble_scores``), so publishing a
-    probability here cannot change which players are picked. The DB WRITE
+    The Picks table's ranking (the site's Top Picks panel) IS this value:
+    the UI sorts the slate by stat descending, and site_top_picks selects the
+    Historic-Picks top-3 on the same ordering, so what the site shows and
+    what the record saves can never disagree. The DB WRITE
     boundary (stat_update_picks_db) stores this value verbatim (full
     precision) - no /100 scaling, because the value is already a 0-1
     probability."""
@@ -820,6 +829,35 @@ def stat_value(prob):
     if not np.isfinite(value):
         return None
     return float(np.clip(value, 0.0, 1.0))
+
+
+def site_top_picks(sim):
+    """THE pick rule: exactly what the site's Top Picks panel shows.
+
+    SmartScore-UI's panel (app/page.tsx) sorts the published slate by ``stat``
+    descending and takes each tims group's first non-INJURIED row (falling
+    back to the group's top row when everyone is injured). This mirrors that
+    rule over the scored slate so the Historic-Picks record and the UI can
+    never disagree: the highest PUBLISHED stat (calibrated scoring
+    probability) among the group's non-injured members.
+
+    Rows whose prob is NaN (a player-side column genuinely missing) cannot be
+    ranked and are skipped, mirroring model.daily_picks' NaN handling; a group
+    whose every member is NaN produces no pick.
+    """
+    picks = []
+    for _, day in sim.groupby("date", sort=True):
+        for tims in CHALLENGE_GROUPS:
+            members = day[day["tims"] == tims]
+            if members.empty:
+                continue
+            healthy = members[members["injury_status"].fillna("").astype(str).str.upper() != "INJURIED"]
+            pool = healthy if not healthy.empty else members
+            pool = pool[pool["prob"].notna()]
+            if pool.empty:
+                continue
+            picks.append(pool.loc[pool["prob"].idxmax()])
+    return pd.DataFrame(picks)
 
 
 def pick_rows_to_picks_db(picks):
@@ -944,7 +982,13 @@ def write_historic_picks_if_missing(picks, on_date, env):
             if col in ("id", "date", "player_id", "Scored"):
                 continue
             if col == "stat":
-                value = stat_value(row.get("ensemble", np.nan))
+                # The recorded stat is the PUBLISHED stat (calibrated scoring
+                # probability) - the same value the site's Top Picks panel
+                # sorts on, so the history strip reads on one scale with the
+                # pick-day table. (The pre-2026-12 record stored the ensemble
+                # rank percentile here, which is what let the UI's top pick
+                # and the saved pick disagree.)
+                value = stat_value(row.get("prob", row.get("ensemble", np.nan)))
                 record[col] = value
             elif col in getattr(row, "index", []):
                 value = row.get(col)
@@ -1188,7 +1232,7 @@ def job_summary(
         f"- top-3 challenge picks (OUTPUT ONLY - not written to the Picks table): {n_picks}",
         "- stat column updated on ALL players of the current Picks-{ENV} slate (no wipe; "
         "the site's SaveToDb owns the slate rows)",
-        f"- mean ensemble percentile: {mean_max_prob}",
+        f"- mean scoring probability across picks: {mean_max_prob}",
     ]
     if dry:
         lines.append("- DRY run: no stat PATCHes (read-only)")
@@ -1375,7 +1419,7 @@ def run(event=None, context=None):
     else:
         stat_result = stat_update_picks_db(sim, on_date)
 
-    picks = model.daily_picks(sim, "ensemble")
+    picks = site_top_picks(sim)
     validate_picks(picks, on_date)
     rows = pick_rows_to_picks_db(picks)
     if not dry:
@@ -1383,7 +1427,7 @@ def run(event=None, context=None):
             write_historic_picks_if_missing(picks, on_date, ENV)
         except Exception as exc:  # noqa: BLE001
             print(f"WARNING: Historic-Picks write failed: {exc}", flush=True)
-    mean_max_prob = round(float(pd.to_numeric(picks["ensemble"], errors="coerce").mean()), 4) if len(picks) else None
+    mean_max_prob = round(float(pd.to_numeric(picks["prob"], errors="coerce").mean()), 4) if len(picks) else None
     stat_payload = {}
     if stat_result is not None:
         stat_payload |= {
