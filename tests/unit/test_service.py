@@ -261,6 +261,7 @@ def test_merge_players_and_teams_empty():
     assert result == {"players": [], "teams": []}
 
 
+@patch("service.LANDING_MIN_INTERVAL_SECONDS", 0.0)
 @patch("service.get_nhl_client")
 def test_get_players_from_team_builds_player_info(mock_client):
     """Test that get_players_from_team fetches roster and stats explicitly."""
@@ -296,6 +297,95 @@ def test_get_players_from_team_builds_player_info(mock_client):
     assert players[1].id == 2
     mock_client.return_value.get_roster.assert_called_once_with("TA")
     assert mock_client.return_value.get_player_stats.call_count == 2
+
+
+_RATE_LIMIT_ERROR = Exception("Max retries reached. Request failed.")
+
+
+@patch("service.time.sleep")
+@patch("service.LANDING_MIN_INTERVAL_SECONDS", 0.0)
+@patch("service.RATE_LIMIT_COOLDOWN_SECONDS", 0.01)
+@patch("service.get_nhl_client")
+def test_get_players_from_team_recovers_after_rate_limit(mock_client, mock_sleep):
+    """A 429 that exhausted the client's retries waits the penalty out once."""
+    mock_client.return_value.get_roster.return_value = {
+        "forwards": [{"id": 1, "firstName": {"default": "John"}, "lastName": {"default": "Doe"}}],
+        "defensemen": [],
+    }
+    stats = PlayerStats(gpg=0.5, hgpg=0.5, five_gpg=0.4, hppg=0.3)
+    mock_client.return_value.get_player_stats.side_effect = [_RATE_LIMIT_ERROR, stats]
+
+    team = GameTeam(
+        team_name="Team A",
+        team_abbr="TA",
+        season="20242025",
+        team_id=10,
+        opponent_id=11,
+        home=True,
+    )
+
+    players = get_players_from_team(team)
+
+    assert len(players) == 1
+    assert players[0].id == 1
+    assert mock_client.return_value.get_player_stats.call_count == 2
+    # the cool-down sleep rode out the limiter's Retry-After penalty
+    assert any(call.args[0] == 0.01 for call in mock_sleep.call_args_list)
+
+
+@patch("service.time.sleep")
+@patch("service.LANDING_MIN_INTERVAL_SECONDS", 0.0)
+@patch("service.RATE_LIMIT_COOLDOWN_SECONDS", 0.01)
+@patch("service.get_nhl_client")
+def test_get_players_from_team_gives_up_after_cooldown_attempts(mock_client, mock_sleep):
+    """A limiter that stays saturated re-raises after the last cool-down."""
+    mock_client.return_value.get_roster.return_value = {
+        "forwards": [{"id": 1, "firstName": {"default": "John"}, "lastName": {"default": "Doe"}}],
+        "defensemen": [],
+    }
+    mock_client.return_value.get_player_stats.side_effect = _RATE_LIMIT_ERROR
+
+    team = GameTeam(
+        team_name="Team A",
+        team_abbr="TA",
+        season="20242025",
+        team_id=10,
+        opponent_id=11,
+        home=True,
+    )
+
+    with pytest.raises(Exception, match="Max retries reached"):
+        get_players_from_team(team)
+
+    assert mock_client.return_value.get_player_stats.call_count == 3
+
+
+@patch("service.time.sleep")
+@patch("service.LANDING_MIN_INTERVAL_SECONDS", 0.0)
+@patch("service.RATE_LIMIT_COOLDOWN_SECONDS", 0.01)
+@patch("service.get_nhl_client")
+def test_get_players_from_team_reraises_other_errors_immediately(mock_client, mock_sleep):
+    """A non-rate-limit failure pays no cool-down and re-raises at once."""
+    mock_client.return_value.get_roster.return_value = {
+        "forwards": [{"id": 1, "firstName": {"default": "John"}, "lastName": {"default": "Doe"}}],
+        "defensemen": [],
+    }
+    mock_client.return_value.get_player_stats.side_effect = ValueError("bad payload")
+
+    team = GameTeam(
+        team_name="Team A",
+        team_abbr="TA",
+        season="20242025",
+        team_id=10,
+        opponent_id=11,
+        home=True,
+    )
+
+    with pytest.raises(ValueError, match="bad payload"):
+        get_players_from_team(team)
+
+    assert mock_client.return_value.get_player_stats.call_count == 1
+    mock_sleep.assert_not_called()
 
 
 def test_choose_picks_basic():

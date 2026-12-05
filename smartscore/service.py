@@ -1,5 +1,6 @@
 import datetime
 import json
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List, Set
@@ -39,6 +40,70 @@ from utility import (
 )
 
 logger = Logger()
+
+
+# --- NHL API rate-limit resilience -------------------------------------------
+# api-web.nhle.com sits behind a Cloudflare token-bucket limiter that answers
+# bursts with 429 and "Retry-After: 60" (observed 2026-12-05, when a 12-game
+# slate tripped it and every scheduled pipeline run died inside the
+# GetPlayers Map: nothing was published, and the UI rendered the previous
+# day's tims-cleared roster as its "All games have started today" state).
+# smartscore_info_client's own backoff tops out at ~31s of waiting, under the
+# limiter's 60s penalty, so it can never recover on its own. Two defenses
+# live here:
+#   * a minimum interval between landing calls (pacing within an invocation),
+#   * a one-shot cool-down retry that waits the limiter's penalty out.
+# GetPlayersFromTeam's 300s Lambda timeout covers ~25 paced calls plus a
+# couple of cool-down rounds; a team that still fails is retried by the
+# GetPlayers sub-machine's Map (Retry on GetPlayersForThisTeam) instead of
+# failing the whole slate.
+LANDING_MIN_INTERVAL_SECONDS = 1.0
+RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+RATE_LIMIT_COOLDOWN_ATTEMPTS = 2
+
+
+class LandingPacer:
+    """Minimum-interval pacing for NHL landing fetches (per invocation).
+
+    Each reserve() sleeps until the pacer's next allowed slot and advances it
+    by the interval, so back-to-back stats fetches stay under the limiter's
+    burst allowance instead of tripping it mid-slate.
+    """
+
+    def __init__(self):
+        self._next_allowed = 0.0
+
+    def reserve(self):
+        now = time.monotonic()
+        start = max(now, self._next_allowed)
+        self._next_allowed = start + LANDING_MIN_INTERVAL_SECONDS
+        if start > now:
+            time.sleep(start - now)
+
+
+_landing_pacer = LandingPacer()
+
+
+def _stats_rate_limit_aware(nhl_client, player_id):
+    """Player stats fetch that rides out the NHL 429 (Retry-After: 60).
+
+    exponential_backoff_request has burned its 5 quick retries and raised its
+    bare Exception by the time we see a failure, so the only signal left is
+    the message text; anything else is not a rate limit and re-raises at once
+    instead of paying the cool-down.
+    """
+    for attempt in range(RATE_LIMIT_COOLDOWN_ATTEMPTS + 1):
+        _landing_pacer.reserve()
+        try:
+            return nhl_client.get_player_stats(player_id)
+        except Exception as e:  # noqa: BLE001 - the client raises bare Exceptions
+            if "Max retries reached" not in str(e) or attempt == RATE_LIMIT_COOLDOWN_ATTEMPTS:
+                raise
+            logger.warning(
+                f"NHL API rate limit hit fetching player {player_id}; "
+                f"cooling down {RATE_LIMIT_COOLDOWN_SECONDS}s (attempt {attempt + 1})"
+            )
+            time.sleep(RATE_LIMIT_COOLDOWN_SECONDS)
 
 
 def get_nhl_client():
@@ -161,7 +226,7 @@ def get_players_from_team(team):
                         id=player["id"],
                         team_id=team.team_id,
                     ),
-                    stats=nhl_client.get_player_stats(player["id"]),
+                    stats=_stats_rate_limit_aware(nhl_client, player["id"]),
                 )
             )
 

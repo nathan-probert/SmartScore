@@ -19,6 +19,17 @@
             "Type": "Task",
             "Resource": "arn:aws:lambda:${AWS_REGION}:${AWS_ACCOUNT_ID}:function:GetPlayersFromTeam-${ENV}",
             "InputPath": "$",
+            "Retry": [
+              {
+                "Comment": "One team's exhausted NHL-API retries used to fail the whole Map and kill the day's publish (2026-12-05 outage). The 60s interval rides out the limiter's Retry-After penalty; the parent's GetPlayersStateMachine retry remains the backstop.",
+                "ErrorEquals": [
+                  "States.TaskFailed"
+                ],
+                "IntervalSeconds": 60,
+                "MaxAttempts": 2,
+                "BackoffRate": 2.0
+              }
+            ],
             "End": true
           }
         }
