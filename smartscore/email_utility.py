@@ -82,11 +82,15 @@ def get_html_and_text(picks: List[Dict], display_name: str = "") -> (str, str):
             stat_str = f"{float(stat) * 100:.2f}%"
         except (ValueError, TypeError):
             stat_str = f"{stat}%" if stat != "" else ""
+        team_name = pick.get("team_name", "")
+        game_url = pick.get("game_url", "")
+        if game_url:
+            team_name = f'<a href="{game_url}" style="color:{foreground};text-decoration:underline;">{team_name}</a>'
         html_body += f"""
           <tr>
             <td style=\"padding:10px 0;border-bottom:1px solid {grey};color:{foreground};\">{pick.get("tims", "")}</td>
             <td style=\"padding:10px 0;border-bottom:1px solid {grey};color:{foreground};\">{pick.get("name", "")}</td>
-            <td style=\"padding:10px 0;border-bottom:1px solid {grey};color:{foreground};\">{pick.get("team_name", "")}</td>
+            <td style=\"padding:10px 0;border-bottom:1px solid {grey};color:{foreground};\">{team_name}</td>
             <td style=\"padding:10px 0;border-bottom:1px solid {grey};color:{primary};font-weight:bold;\">{stat_str}</td>
           </tr>
 """

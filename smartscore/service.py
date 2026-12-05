@@ -1182,6 +1182,73 @@ def get_schedule_slate_pairs(date: str | None = None) -> Set[frozenset]:
     return pairs
 
 
+def build_gamecenter_url_map(schedule_data: Dict, date: str) -> Dict[str, str]:
+    """Map each team's schedule display name to its NHL gamecenter page URL.
+
+    The URL follows the nhl.com format, e.g.
+    ``https://www.nhl.com/gamecenter/cgy-vs-det/2026/12/01/2026020436`` -- the
+    away and home abbreviations lowercased, the game date, and the NHL game id
+    the schedule endpoint already returns.
+
+    Args:
+        schedule_data: Raw response from the NHL schedule endpoint.
+        date: The slate date (``YYYY-MM-DD``) the links are built for.
+
+    Returns:
+        Mapping of team display name to gamecenter URL. Names use the same
+        ``placeName``/``commonName`` logic as ``build_team_name_map``, because
+        ``team_name`` on a Picks row is that schedule display name.
+    """
+    urls: Dict[str, str] = {}
+    for day in (schedule_data or {}).get("gameWeek") or []:
+        if day.get("date") != date:
+            continue
+        for game in day.get("games") or []:
+            away = ((game.get("awayTeam") or {}).get("abbrev") or "").lower()
+            home = ((game.get("homeTeam") or {}).get("abbrev") or "").lower()
+            game_id = game.get("id")
+            if not (away and home and game_id and date):
+                logger.warning(f"Skipping gamecenter link for incomplete schedule game: {game}")
+                continue
+            url = f"https://www.nhl.com/gamecenter/{away}-vs-{home}/{date.replace('-', '/')}/{game_id}"
+            for side in ("homeTeam", "awayTeam"):
+                name = _team_display_name(game.get(side) or {})
+                if not name:
+                    continue
+                if name in urls and urls[name] != url:
+                    logger.warning(f"Ambiguous team name in schedule: {name}")
+                urls[name] = url
+    return urls
+
+
+def attach_game_links(picks: List[Dict], date: str | None = None) -> List[Dict]:
+    """Set ``game_url`` on each pick, pointing at the NHL gamecenter page.
+
+    Picks rows only carry ``team_name``, so the game is resolved through the
+    day's NHL schedule. Failure is non-fatal: the email renders the table
+    without links rather than skipping the send.
+    """
+    date = date or get_date()
+    try:
+        schedule = get_nhl_client().get_schedule(date)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Could not fetch the NHL schedule for {date} to build game links: {e}")
+        return picks
+
+    urls = build_gamecenter_url_map(schedule, date)
+    if not urls:
+        logger.warning(f"No gamecenter links found for {date}; email will render without game links")
+        return picks
+
+    for pick in picks:
+        url = urls.get(pick.get("team_name", ""))
+        if url:
+            pick["game_url"] = url
+        else:
+            logger.warning(f"No gamecenter link for team '{pick.get('team_name')}' on {date}")
+    return picks
+
+
 def _build_lineup_lookup(nhl_games: List[Dict], rotowire_games: List[Dict]) -> Dict[str, Dict[str, Dict]]:
     """
     Build ``team name -> {normalized player name: unit info}`` from both sources.
