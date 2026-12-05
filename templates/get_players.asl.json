@@ -21,9 +21,10 @@
             "InputPath": "$",
             "Retry": [
               {
-                "Comment": "One team's exhausted NHL-API retries used to fail the whole Map and kill the day's publish (2026-12-05 outage). The 60s interval rides out the limiter's Retry-After penalty; the parent's GetPlayersStateMachine retry remains the backstop.",
+                "Comment": "One team's exhausted NHL-API retries used to fail the whole Map and kill the day's publish (2026-12-05 outage). The 60s interval rides out the limiter's Retry-After penalty; the parent's GetPlayersStateMachine retry remains the backstop. Lambda.Timeout covers a team whose paced fetches still ran out of the 300s budget under saturation.",
                 "ErrorEquals": [
-                  "States.TaskFailed"
+                  "States.TaskFailed",
+                  "Lambda.Timeout"
                 ],
                 "IntervalSeconds": 60,
                 "MaxAttempts": 2,

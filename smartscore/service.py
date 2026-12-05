@@ -12,7 +12,7 @@ from aws_lambda_powertools import Logger
 from smartscore_info_client.api.nhle import NHLClient
 from smartscore_info_client.models.player import Player, PlayerInfo
 from smartscore_info_client.models.team import GameTeam, TeamInfo
-from smartscore_info_client.utility import exponential_backoff_request
+from smartscore_info_client.utility import RateLimitError, exponential_backoff_request
 
 from constants import DAYS_TO_KEEP_HISTORIC_DATA, NUM_EXPECTED_PLAYERS, WEIGHTS
 from email_utility import send_email
@@ -57,6 +57,14 @@ logger = Logger()
 # couple of cool-down rounds; a team that still fails is retried by the
 # GetPlayers sub-machine's Map (Retry on GetPlayersForThisTeam) instead of
 # failing the whole slate.
+#
+# Since smartscore-info-client 3.0.1 the library itself honors Retry-After
+# on 429 (raising typed RateLimitError once its retries are gone), so a
+# saturated landing fetch can already have waited the penalty several times
+# inside one call - RateLimitError is re-raised for the Map retry instead of
+# stacking another in-Lambda sleep on top of the spent budget. The legacy
+# cool-down still covers the bare-Exception exhaustion path (non-429
+# failures raised as plain Exceptions by older/other error types).
 LANDING_MIN_INTERVAL_SECONDS = 1.0
 RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 RATE_LIMIT_COOLDOWN_ATTEMPTS = 2
@@ -96,6 +104,14 @@ def _stats_rate_limit_aware(nhl_client, player_id):
         _landing_pacer.reserve()
         try:
             return nhl_client.get_player_stats(player_id)
+        except RateLimitError as e:
+            # The library honored Retry-After through its own retries before
+            # raising; the Map's per-team retry provides the cool-down.
+            logger.warning(
+                f"NHL API still rate-limited fetching player {player_id} "
+                f"after {e.attempts} attempts (last Retry-After: {e.retry_after}s)"
+            )
+            raise
         except Exception as e:  # noqa: BLE001 - the client raises bare Exceptions
             if "Max retries reached" not in str(e) or attempt == RATE_LIMIT_COOLDOWN_ATTEMPTS:
                 raise
