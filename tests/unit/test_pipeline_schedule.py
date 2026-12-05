@@ -427,3 +427,24 @@ def test_first_run_status_survives_check_completed_backfill_and_parse(mock_check
     assert restore["Type"] == "Pass"
     assert restore["Parameters"]["status"] == "first_run"
     assert restore["Next"] == "CheckIfPlayersOutputIsEmpty"
+
+
+def test_get_players_map_retries_a_failed_team():
+    """One team's exhausted NHL-API retries must not fail the whole slate.
+
+    The 2026-12-05 outage: a 12-game slate tripped api-web.nhle.com's new
+    Cloudflare rate limiter (429, Retry-After: 60), the GetPlayersFromTeam
+    Lambda raised, and the Map failed the entire sub-machine - every
+    scheduled run that day died and nothing was published. The iterator
+    retry waits the limiter's penalty out per team; the parent's
+    GetPlayersStateMachine retry (60s/5x, 3 attempts) stays the backstop.
+    """
+    team_task = _asl("get_players.asl.json")["States"]["MapToAddPlayersToTeams"]["Iterator"]["States"][
+        "GetPlayersForThisTeam"
+    ]
+
+    retry = team_task["Retry"][0]
+    assert retry["ErrorEquals"] == ["States.TaskFailed"]
+    assert retry["IntervalSeconds"] == 60  # the limiter's Retry-After is 60s
+    assert retry["MaxAttempts"] == 2
+    assert retry["BackoffRate"] == 2.0
