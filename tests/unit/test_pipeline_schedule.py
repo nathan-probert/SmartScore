@@ -444,7 +444,7 @@ def test_get_players_map_retries_a_failed_team():
     ]
 
     retry = team_task["Retry"][0]
-    assert retry["ErrorEquals"] == ["States.TaskFailed"]
+    assert retry["ErrorEquals"] == ["States.TaskFailed", "Lambda.Timeout"]
     assert retry["IntervalSeconds"] == 60  # the limiter's Retry-After is 60s
     assert retry["MaxAttempts"] == 2
     assert retry["BackoffRate"] == 2.0

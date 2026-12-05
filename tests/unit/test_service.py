@@ -9,6 +9,7 @@ import requests
 from smartscore_info_client.api.nhle import NHLClient
 from smartscore_info_client.models.player import PlayerInfo, PlayerStats
 from smartscore_info_client.models.team import GameTeam
+from smartscore_info_client.utility import RateLimitError
 
 from mock_nhl_client import MockNHLClient
 from service import (
@@ -300,6 +301,43 @@ def test_get_players_from_team_builds_player_info(mock_client):
 
 
 _RATE_LIMIT_ERROR = Exception("Max retries reached. Request failed.")
+
+
+@patch("service.time.sleep")
+@patch("service.LANDING_MIN_INTERVAL_SECONDS", 0.0)
+@patch("service.RATE_LIMIT_COOLDOWN_SECONDS", 0.01)
+@patch("service.get_nhl_client")
+def test_get_players_from_team_reraises_typed_rate_limit_without_cooldown(mock_client, mock_sleep):
+    """v3.0.1's RateLimitError already spent the budget honoring Retry-After.
+
+    The library waited the limiter's penalty out through its own retries
+    before raising, so another in-Lambda sleep just burns the 300s budget -
+    re-raise and let the GetPlayers Map retry the team after a real cool-down.
+    """
+    mock_client.return_value.get_roster.return_value = {
+        "forwards": [{"id": 1, "firstName": {"default": "John"}, "lastName": {"default": "Doe"}}],
+        "defensemen": [],
+    }
+    mock_client.return_value.get_player_stats.side_effect = RateLimitError(
+        "Max retries reached. Request failed. (last status: 429 Too Many Requests)",
+        attempts=5,
+        retry_after=60.0,
+    )
+
+    team = GameTeam(
+        team_name="Team A",
+        team_abbr="TA",
+        season="20242025",
+        team_id=10,
+        opponent_id=11,
+        home=True,
+    )
+
+    with pytest.raises(RateLimitError):
+        get_players_from_team(team)
+
+    assert mock_client.return_value.get_player_stats.call_count == 1
+    mock_sleep.assert_not_called()
 
 
 @patch("service.time.sleep")
