@@ -59,6 +59,7 @@ import json
 import re
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2]))
@@ -1886,7 +1887,22 @@ def _archive_names(supabase, table, player_ids):
     names = {}
 
     for start in range(0, len(ids), 100):
-        page = supabase.table(table).select("player_id,name").in_("player_id", ids[start : start + 100]).execute()
+        # Same retry envelope as the publish upserts: a busy shared Supabase
+        # project can throw a transient statement timeout (57014) or gateway
+        # 4xx on any single request.
+        for attempt in range(6):
+            try:
+                page = (
+                    supabase.table(table)
+                    .select("player_id,name")
+                    .in_("player_id", ids[start : start + 100])
+                    .execute()
+                )
+                break
+            except Exception:  # noqa: BLE001 - transient gateway failures retry below
+                if attempt == 5:
+                    raise
+                time.sleep(min(4.0 * (attempt + 1) ** 2, 30.0))
         for record in page.data or []:
             if record.get("name"):
                 names.setdefault(record["player_id"], record["name"])
@@ -2016,11 +2032,26 @@ def publish(season, db_path=DB_PATH):
 
     written = 0
     batch_size = 500
+    progress_every = 20_000  # rows; 40 batches at the cap
+    started = time.time()
 
-    for start in range(0, len(payload), batch_size):
+    for index, start in enumerate(range(0, len(payload), batch_size)):
         batch = payload[start : start + batch_size]
-        supabase.table(table).upsert(batch, on_conflict="date,player_id", returning="minimal").execute()
+        # 4 attempts with backoff: a transient gateway 4xx (PostgREST busy on
+        # the shared Supabase project) must retry, not kill a 600k-row
+        # publish. 30s cap keeps one batch from stalling the nightly job.
+        for attempt in range(4):
+            try:
+                supabase.table(table).upsert(batch, on_conflict="date,player_id", returning="minimal").execute()
+                break
+            except Exception:  # noqa: BLE001 - retried per the envelope above
+                if attempt == 3:
+                    raise
+                time.sleep(min(2.0 * (attempt + 1) ** 2, 30.0))
         written += len(batch)
+        if (index + 1) * batch_size % progress_every == 0 or (index + 1) * batch_size >= len(payload):
+            rate = written / max(time.time() - started, 1e-9)
+            print(f"  published {written:,}/{len(payload):,} rows ({rate:,.0f} rows/s)", flush=True)
 
     conn.close()
     print(f"published {written} row(s) to {table}")
