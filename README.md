@@ -36,7 +36,8 @@ flowchart LR
   end
 
   subgraph GHA[GitHub Actions]
-    ML["SmartScoreML: ml-picks<br/>nightly 4:30 AM ET<br/>picks on every kick"]
+    LED["SmartScoreML: nightly 4:30 AM ET<br/>1 ledger job: copy games in<br/>2 features job: publish features"]
+    ML["SmartScoreML: ml-picks<br/>picks job on every kick"]
     FB["SmartScore: ml-picks<br/>fallback until cutover"]
   end
 
@@ -52,8 +53,11 @@ flowchart LR
   PIPE -->|writes| PG
   PIPE -->|"kick (repository_dispatch to both repos)"| ML
   PIPE -.->|kick| FB
-  ML <-->|"reads snapshots, writes ML score + features"| PG
-  ML <-->|"ledger + model"| ST
+  PG -->|"Lineups-Actual: box scores + lineups"| LED
+  LED <-->|"ledger"| ST
+  LED -->|"ML-Daily-Features"| PG
+  ML <-->|"reads snapshots + features, writes ML score"| PG
+  ST -->|"model"| ML
   PG -->|reads| WEB
   PG -->|"picks + opt-ins"| NOTIFY
   NOTIFY -->|sends| MAIL
@@ -69,12 +73,13 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 
 | Time (ET) | What happens |
 |---|---|
-| 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's real lineups and starting goalies, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
-| 4:30 AM | **Nightly ML job.** Adds yesterday to the ledger, copies in the real lineups, and builds today's ML-Daily-Features. |
+| 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
+| 4:30 AM | **Nightly ledger job** (SmartScoreML). Copies the last 7 days of `Lineups-Actual` into the training ledger. No NHL calls. |
+| Right after | **Nightly features job** (SmartScoreML). Reads the ledger and publishes the next slate's ML-Daily-Features. |
 | 10:30 AM | **Daytime refresh.** Picks up the NHL.com and RotoWire morning lineups, injuries and starters named after the morning skate, republishes, kicks ML. This is the only daytime run. |
 | 10:45 AM | **Email.** NotifyUsers sends today's picks to everyone who opted in. |
 | 5 min after each game start | **Game-start run.** Refreshes the Tims groups as games lock (the last one clears them), kicks ML. These rules are created each morning by the first run. |
-| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model, writes the ML score into Picks and today's top 3 into Historic-Picks. It builds features itself if the nightly job hasn't yet. |
+| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model, writes the ML score into Picks and today's top 3 into Historic-Picks. If the slate has no features yet, it runs the ledger and features steps first. |
 | All day | **Website.** Reads Picks, Historic-Picks, Metrics and Schedule straight from Supabase. There's no API server in between. |
 
 ## Supabase tables
@@ -87,23 +92,23 @@ Every live table has a `-prod` and a `-dev` copy, chosen by the `ENV` setting. T
 | `Historic-Picks` | The top 3 picks for each of the last ~8 days, and whether they scored | ML picks job (today's top 3); pipeline first run grades past days | Website |
 | `Metrics` | Pick accuracy, overall and per season | Pipeline (first run) | Website |
 | `Schedule` | Today's games and teams | Pipeline (Teams step) | Website |
-| `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML jobs (today's rows, nightly ledger update) |
+| `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML picks job (today's rows) |
 | `Working-Players` / `-Teams` / `-Goalies` | Scratch copy of the day's data so later runs don't refetch it | Pipeline | Pipeline |
 | `Lineups-Actual` | One row per player per completed game: real forward line, D pair, PP unit and starting goalie (from NHL shift charts), plus the box score line (goals, assists, points, shots, PP goals, PIM; shots against, saves, goals against for goalies) | Pipeline (morning Backfill, last 3 days) | ML ledger job (copies into the training ledger) |
-| `ML-Daily-Features` (prod only) | Model-ready features for each player on the slate | ML nightly job | ML picks job |
+| `ML-Daily-Features` (prod only) | Model-ready features for each player on the slate | ML features job | ML picks job |
 | `user_preferences` | Whether a signed-in user wants the email | Website (account page) | NotifyUsers, with Supabase Auth emails |
 
 The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goalie-Snapshots-backtrack`, raw markers) were dropped in Nov 2026. That history now lives only in the Storage ledger. MongoDB and `smartscore-api` are retired.
 
 ## Storage and training data
 
-**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots, team stats, goalie snapshots, raw game markers and starting goalies back to 2013. The nightly job pulls the current season's file, adds yesterday's results and real lineups, and pushes it back. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
+**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots with per-game box score columns, team stats, goalie snapshots, raw game markers and starting goalies back to 2013. The nightly ledger job pulls it, copies the last week of `Lineups-Actual` in, and pushes back the season files that changed. SmartScore is the only place that reads game results from the NHL. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
 
 **Models.** Training never runs in the cloud. Run `ml/train_export.py --upload` locally in SmartScoreML. It trains on the ledger and uploads `artifact_<date>_<seed>.joblib` to `ml-artifacts/predict/ml/`. Each picks run loads the newest file there and warns if it's more than 7 days old.
 
 **Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. They're moving to `ml-artifacts/nhl/dumps/` (`ml/dump_store.py --push`), and stay in `data/dumps` here until the old ML code is removed.
 
-**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ML job copies them into the ledger for training. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
+**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
 
 ## The ML switch and fallback
 
@@ -121,7 +126,7 @@ To fall back, flip both back. A manual "Run workflow" always runs, whatever the 
 | Repo | Runs on | What it does |
 |---|---|---|
 | SmartScore (this repo) | AWS Lambdas, Step Functions and EventBridge, deployed by GitHub Actions | The daily pipeline, emails, the ML kick and database migrations. Also keeps the Rust weighted model and its GPU weight search in [`research/weighted_model/`](research/weighted_model/README.md), not run in prod, plus the old ML copy until cutover. |
-| [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) | GitHub Actions | All live ML: `ml-picks.yml` (nightly + picks), ledger tools, the training script, tests. |
+| [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) | GitHub Actions | All live ML: `nightly.yml` (ledger job, then features job), `ml-picks.yml` (picks job), ledger tools, the training script, tests. |
 | [SmartScore-UI](https://github.com/nathan-probert/SmartScore-UI) | Netlify (Next.js) | The website and account page. Talks to Supabase directly. |
 | [smartscore-info-client](https://github.com/nathan-probert/smartscore-info-client) | Python package | NHL API client used by this repo. |
 | smartscore-api | Archived | Old Cloudflare Worker + MongoDB, replaced by Supabase. |
@@ -216,7 +221,7 @@ Notes on the parsers:
 
 ### The Player-Snapshots archive
 
-`Player-Snapshots` is the per-player daily record, written by the `SaveToDb` step (`handle_save_players` → `save_player_snapshots` in `smartscore/player_archive.py`). It replaced MongoDB and the `smartscore-api` worker. The nightly ML job copies graded days from it into the Storage ledger, which is what training actually reads.
+`Player-Snapshots` is the per-player daily record, written by the `SaveToDb` step (`handle_save_players` → `save_player_snapshots` in `smartscore/player_archive.py`). It replaced MongoDB and the `smartscore-api` worker. Training reads the Storage ledger instead, which is built from `Lineups-Actual`.
 
 | Field | Meaning |
 |---|---|
