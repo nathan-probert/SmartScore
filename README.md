@@ -154,35 +154,6 @@ Other constraints worth knowing:
   frontend holds reads nothing from it. The `Picks`/`Historic-Picks` tables predate
   this and still have no RLS at all.
 
-### Porting the historic data from MongoDB
-
-The MongoDB archive was copied into `Player-Snapshots-{ENV}` by
-`smartscore/scripts/port_mongo_snapshots.py`, a one-off script that is **not** run
-by CI or the deploy — an operator invokes it, and it is safe to re-run because it
-upserts on the `(date, player_id)` primary key.
-
-Mongo's `insertMany` never deleted, so the collection almost certainly holds
-several copies of the same roster per date. The script collapses them with a
-deterministic rule: prefer the copy whose `scored` is set (only a graded copy
-carries the label), then the most recently written (the creation timestamp in the
-leading bytes of the Mongo `ObjectId`), then the raw `_id` as a final tie-break.
-It reports how many documents were scanned and how many duplicates were collapsed.
-
-Always dry-run first — this writes nothing and prints the counts and a sample:
-
-```bash
-ENV=prod MONGODB_URI=... uv run python smartscore/scripts/port_mongo_snapshots.py --dry-run
-ENV=prod MONGODB_URI=... uv run python smartscore/scripts/port_mongo_snapshots.py
-```
-
-Credentials come from the environment only: `MONGODB_URI` (the same secret the
-worker read), `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (read by `config.py`,
-which also picks up a local gitignored `.env`), and optionally `ENV` (`dev`/
-`prod`, which selects the Mongo collection `SmartScoreDev`/`SmartScore` and the
-matching Supabase table) and `MONGODB_DATABASE` (defaults to `players`, which is
-what the worker hardcoded). `--date YYYY-MM-DD` re-runs a single date.
-`pymongo` is a dev-only dependency, so it stays out of the Lambda zip.
-
 ### Notes
 
 - `_log_structure` logs how many teams matched the expected 4F/6D/2G shape on every
@@ -238,7 +209,7 @@ The deployment pipeline expects the following GitHub repository secrets to be co
 - `FEATURE_SEND_EMAILS`: Feature flag that enables or disables sending emails at runtime.
 - `SUPABASE_API_KEY`: Supabase anon/public API key used by the default client.
 - `SUPABASE_DB_URL`: Postgres connection string for the Supabase project, used by CI to apply `supabase/migrations/*.sql`.
-- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role key used for privileged server-side operations. Also required locally to run `smartscore/scripts/port_mongo_snapshots.py`, alongside `MONGODB_URI`.
+- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role key used for privileged server-side operations.
 - `SUPABASE_URL`: Base URL for the Supabase project used by application clients.
 
 ## Feature Flags
