@@ -20,9 +20,22 @@ def _boxscore(goalie_flags=(True, False, None, None)):
         "awayTeam": {"abbrev": "MTL"},
         "playerByGameStats": {
             "homeTeam": {
-                "forwards": [player(1, "C", "18:00")],
+                "forwards": [
+                    {
+                        **player(1, "C", "18:00"),
+                        "goals": 1,
+                        "assists": 1,
+                        "points": 2,
+                        "sog": 4,
+                        "powerPlayGoals": 1,
+                        "pim": 2,
+                    }
+                ],
                 "defense": [player(2, "D", "22:30")],
-                "goalies": [player(30, "G", "12:00", goalie_flags[0]), player(31, "G", "48:00", goalie_flags[1])],
+                "goalies": [
+                    {**player(30, "G", "12:00", goalie_flags[0]), "shotsAgainst": 9, "saves": 6, "goalsAgainst": 3},
+                    player(31, "G", "48:00", goalie_flags[1]),
+                ],
             },
             "awayTeam": {
                 "forwards": [player(3, "L", "15:00")],
@@ -54,6 +67,26 @@ def test_build_rows_skaters_and_goalies(_mock):
     assert rows[40]["started"] is True and rows[41]["started"] is False
     assert rows[30]["lineup_position_group"] == "G" and rows[30]["lineup_unit"] is None
     assert rows[31]["toi_min"] == 48.0
+
+
+@patch("actual_lineups.reconstruct_game", side_effect=_fake_reconstruct)
+def test_build_rows_carry_the_box_score_line(_mock):
+    rows = {r["player_id"]: r for r in al.build_rows(DAY, GAME, _boxscore(), [{"playerId": 1}])}
+    assert {k: rows[1][k] for k in ("goals", "assists", "points", "shots", "power_play_goals", "pim")} == {
+        "goals": 1,
+        "assists": 1,
+        "points": 2,
+        "shots": 4,
+        "power_play_goals": 1,
+        "pim": 2,
+    }
+    assert rows[1]["saves"] is None and rows[1]["shots_against"] is None
+    # a skater with no counts in the feed scored 0, not NULL
+    assert rows[2]["goals"] == 0 and rows[2]["shots"] == 0
+    # goalies carry their own line; skater-only columns stay NULL
+    assert (rows[30]["shots_against"], rows[30]["saves"], rows[30]["goals_against"]) == (9, 6, 3)
+    assert rows[30]["shots"] is None and rows[30]["points"] is None
+    assert rows[31]["saves"] is None
 
 
 def test_build_rows_without_shift_chart_keeps_goalies():
