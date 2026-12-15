@@ -2,70 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
-from service import calculate_metrics, get_tims, make_predictions_teams
-
-
-@patch("service.get_min_max")
-@patch("service.make_predictions_rust")
-def test_make_predictions_teams_basic(mock_rust, mock_min_max):
-    """Test making predictions for a list of players."""
-    mock_min_max.return_value = {
-        "gpg": {"min": 0.0, "max": 2.0},
-        "hgpg": {"min": 0.0, "max": 2.0},
-        "five_gpg": {"min": 0.0, "max": 2.0},
-        "tgpg": {"min": 0.0, "max": 4.0},
-        "otga": {"min": 0.0, "max": 4.0},
-        "otshga": {"min": 0.0, "max": 1.12},
-        "hppg": {"min": 0.0, "max": 0.314},
-    }
-
-    mock_rust.predict.return_value = [0.65, 0.75]
-
-    players = [
-        {
-            "name": "Player 1",
-            "team_id": 10,
-            "gpg": 0.5,
-            "hgpg": 0.6,
-            "five_gpg": 0.55,
-            "hppg": 0.2,
-        },
-        {
-            "name": "Player 2",
-            "team_id": 20,
-            "gpg": 0.7,
-            "hgpg": 0.8,
-            "five_gpg": 0.75,
-            "hppg": 0.25,
-        },
-    ]
-    teams = [
-        {"team_id": 10, "tgpg": 3.0, "otga": 2.5, "otshga": 0.5, "home": True},
-        {"team_id": 20, "tgpg": 3.5, "otga": 2.8, "otshga": 0.6, "home": False},
-    ]
-
-    result = make_predictions_teams(players, teams)
-
-    assert len(result) == 2
-    assert result[0].get("stat") is None
-    assert result[0]["legacy_stat"] == 0.65
-    assert result[1].get("stat") is None
-    assert result[1]["legacy_stat"] == 0.75
-    mock_rust.predict.assert_called_once()
-
-
-def test_make_predictions_teams_requires_teams():
-    """Relational join fails fast when teams are missing or unmatched."""
-    players = [{"name": "Player 1", "team_id": 10, "gpg": 0.5, "hgpg": 0.5, "five_gpg": 0.5, "hppg": 0.1}]
-
-    with pytest.raises(ValueError):
-        make_predictions_teams(players, [])
-
-    with pytest.raises(ValueError):
-        make_predictions_teams(players, None)
-
-    with pytest.raises(KeyError):
-        make_predictions_teams(players, [{"team_id": 99, "tgpg": 3.0, "otga": 2.5, "otshga": 0.5, "home": True}])
+from service import calculate_metrics, get_tims
 
 
 def test_get_tims_with_matching_players():

@@ -72,9 +72,8 @@ Cloudflare `smartscore-api` worker that fronted it. The other two Supabase table
 are downstream reporting, not the training set: `Picks-{ENV}` is the current day's
 full ranked roster (wiped and rewritten on every `PublishToDb`), and
 `Historic-Picks-{ENV}` is a ~7-day visual of who we've been picking (only 3 picks
-per date). The site's own pipeline no longer writes today's historic picks, since
-its Rust prediction now lives in `legacy_stat`; the ML pass owns the historic
-write and records its top-3 against `stat`.
+per date). The site's own pipeline no longer writes today's historic picks; the
+ML pass owns the historic write and records its top-3 against `stat`.
 
 Table shape, added by
 `supabase/migrations/20261002_add_player_snapshots_table.sql`:
@@ -103,7 +102,7 @@ and every `normal_run` re-fetch injuries, goalies and lineups, then archive to
 archive/site but are not used for the email.
 
 ```
-first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> MakePredictions -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb
+first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb
 normal_run -> LoadWorkingSet -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> PublishToDb   # skips UpdateHistory
 last_run   -> LoadWorkingSet -> PublishToDb               # every game has started; tims cleared, no enrichment reads
 ```
@@ -142,13 +141,11 @@ Two more caveats that came out of the port:
 
 Other constraints worth knowing:
 
-- **The Rust predictor does not read these fields.** `make_predictions_teams` builds
-  `make_predictions_rust.PlayerInfo` from an explicit field list (gpg/hgpg/tgpg/otga/
-  otshga/hppg/home), so lineup data is recorded but not yet a model input.
-  `MakePredictions` now runs after `GetLineups` on the `first_run` path, so a future
-  lineup feature has the merged data available without another re-order.
-  It writes its weighted-average score to `legacy_stat` only; `stat` is left for the
-  ML pass to fill, and `choose_picks` skips rows with no `stat`.
+- **The weighted-average (Rust) predictor no longer runs in the pipeline.** It was
+  removed from the state machine in Dec 2026; `stat` comes only from the ML pass,
+  and `choose_picks` skips rows with no `stat`. New `Picks` rows leave `legacy_stat`
+  null. The crate and its weight-search tools live, self-contained and undeployed,
+  in [`research/weighted_model/`](research/weighted_model/README.md).
 - **`lineup_status` distinguishes outcomes.** `PROJECTED` vs `UNKNOWN` lets a training
   job separate a real negative (not on a forward line) from a failed/empty fetch.
   Filter on `PROJECTED` rather than treating null as "not a top-9 forward".

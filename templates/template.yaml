@@ -102,7 +102,6 @@ Resources:
                 Resource:
                   - !GetAtt GetTeamsFunction.Arn
                   - !GetAtt GetPlayersFromTeamFunction.Arn
-                  - !GetAtt MakePredictionsFunction.Arn
                   - !GetAtt GetTimsFunction.Arn
                   - !GetAtt PerformBackfillingFunction.Arn
                   - !GetAtt PublishDbFunction.Arn
@@ -211,27 +210,6 @@ Resources:
       Runtime: python3.12
       Timeout: 300
       MemorySize: 128
-      Code:
-        ZipFile: |
-          def lambda_handler(event, context):
-              return {"status": "Lambda function placeholder"}
-      Environment:
-        Variables:
-          ENV: !Ref ENV
-          SUPABASE_URL: !Ref SupabaseUrl
-          SUPABASE_API_KEY: !Ref SupabaseApiKey
-          SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
-          POSTHOG_FEATURE_FLAG_KEY: !Ref PosthogApiKey
-
-  MakePredictionsFunction:
-    Type: AWS::Lambda::Function
-    Properties:
-      FunctionName: !Sub "MakePredictions-${ENV}"
-      Handler: event_handler.handle_make_predictions
-      Role: !GetAtt LambdaExecutionRole.Arn
-      Runtime: python3.12
-      Timeout: 60
-      MemorySize: 512
       Code:
         ZipFile: |
           def lambda_handler(event, context):
@@ -678,12 +656,6 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub "/aws/lambda/GetPlayersFromTeam-${ENV}"
-      RetentionInDays: 1
-
-  MakePredictionsLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub "/aws/lambda/MakePredictions-${ENV}"
       RetentionInDays: 1
 
   GetTimsLogGroup:

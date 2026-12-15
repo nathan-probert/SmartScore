@@ -1,6 +1,5 @@
 import make_predictions_rust
-
-from service import get_min_max
+from baseline import get_min_max
 
 
 def get_rust_weights():

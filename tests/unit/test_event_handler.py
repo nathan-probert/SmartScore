@@ -9,7 +9,6 @@ from event_handler import (
     handle_get_injuries,
     handle_get_tims,
     handle_load_working_set,
-    handle_make_predictions,
     handle_parse_teams,
     handle_publish_db,
     handle_save_players,
@@ -158,7 +157,7 @@ def test_handle_get_tims_normal_run_stays_strict(mock_get_tims, mock_save_workin
 @patch("event_handler.load_working_set")
 @patch("event_handler.get_tims")
 def test_handle_get_tims_loads_the_staged_set(mock_get_tims, mock_load, mock_save_working_set, mock_get_date):
-    """A pipeline state is lean: MakePredictions staged the set for this read."""
+    """A pipeline state is lean: GetLineups staged the set for this read."""
     mock_get_date.return_value = "2026-04-15"
     players = [{"id": 1, "stat": 0.8}]
     teams = [{"team_id": 10}]
@@ -316,33 +315,6 @@ def test_handle_parse_teams_with_data(mock_merge):
     assert len(result["players"]) == 2
     assert len(result["teams"]) == 2
     mock_merge.assert_called_once_with(event)
-
-
-@patch("event_handler.save_working_set")
-@patch("event_handler.make_predictions_teams")
-def test_handle_make_predictions(mock_predictions, mock_save_working_set):
-    """Predictions run on relational players + teams and stage the enriched set."""
-    input_players = [
-        {"name": "Player 1", "team_id": 1, "gpg": 0.5},
-        {"name": "Player 2", "team_id": 2, "gpg": 0.7},
-    ]
-    teams = [{"team_id": 1}, {"team_id": 2}]
-
-    output_players = [
-        {"name": "Player 1", "gpg": 0.5, "stat": 0.6},
-        {"name": "Player 2", "gpg": 0.7, "stat": 0.8},
-    ]
-
-    mock_predictions.return_value = output_players
-
-    event = {"players": input_players, "teams": teams, "status": "first_run"}
-    result = handle_make_predictions(event, {})
-
-    # Lean output: GetTims re-reads the staged slices instead of receiving the
-    # roster through Step Functions state (256KB limit on heavy slates).
-    assert result == {"statusCode": 200, "status": "first_run"}
-    mock_predictions.assert_called_once_with(input_players, teams)
-    mock_save_working_set.assert_called_once_with(output_players, teams, None)
 
 
 @patch("event_handler.save_working_set")

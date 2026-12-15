@@ -28,7 +28,6 @@ from service import (
     get_tims,
     get_todays_schedule,
     load_working_set,
-    make_predictions_teams,
     merge_injury_data,
     merge_lineup_data,
     merge_players_and_teams,
@@ -231,40 +230,6 @@ def handle_get_players_from_team(event, context):
 
 
 @lambda_handler_error_responder
-def handle_make_predictions(event, context):
-    """
-    Makes predictions for the given players.
-
-    Requires the relational shape (``players`` + ``teams``, joined on
-    numeric ``team_id``). The enriched set is persisted to the Working-*
-    tables here and the returned state is lean: GetTims re-reads the slices
-    instead of receiving the full roster through Step Functions state, which
-    hit the 256KB limit on heavy slates (15-game days).
-
-    Args:
-        event (dict): A dictionary of all player data.
-        context (dict): Unused Lambda context.
-
-    Returns:
-        dict: A dictionary containing:
-            - "statusCode" (int): HTTP status code.
-            - "status" (str): The run status, passed through for GetTims.
-    """
-    players, teams, goalies = _enrichment_slices(event)
-    if players:
-        players = make_predictions_teams(players, teams)
-        # Stage the enriched set now. goalies=None (failed fetch) skips the
-        # goalies-table wipe and preserves the morning slice.
-        save_working_set(players, teams, goalies)
-
-    output = {"statusCode": 200}
-    # Keep the status for GetTims/CheckSaveHistory: MakePredictions sits between
-    # GetLineups and GetTims on the first_run path.
-    _carry_status(output, event)
-    return output
-
-
-@lambda_handler_error_responder
 def handle_get_tims(event, context):
     """
     Retrieve Tim Horton's data for today.
@@ -308,7 +273,7 @@ def handle_publish_db(event, context):
 
     Joins relational ``players`` + ``teams`` + ``goalies`` into full rows
     for the write only; the state itself stays lean. The enriched roster is
-    read back from the Working-* tables (staged by MakePredictions/GetTims)
+    read back from the Working-* tables (staged by GetLineups/GetTims)
     unless the caller carries ``players`` explicitly (last_run re-entry and
     the empty-roster first_run path).
 
@@ -368,7 +333,7 @@ def handle_save_players(event, context):
     refreshes that date's rows in place instead of appending a duplicate roster.
 
     The enriched roster is read back from the Working-* tables (staged by
-    MakePredictions/GetTims) instead of round-tripping through Step Functions
+    GetLineups/GetTims) instead of round-tripping through Step Functions
     state, which hit the 256KB limit on heavy slates; the returned state stays
     lean for the same reason.
 
@@ -435,7 +400,7 @@ def handle_save_historic_db(event, context):
     full denormalized columns.
 
     The roster is read back from the Working-* tables (staged by
-    MakePredictions/GetTims) unless the caller carries ``players`` explicitly
+    GetLineups/GetTims) unless the caller carries ``players`` explicitly
     (the empty-roster first_run path), keeping the Step Functions state lean.
     """
 
@@ -576,7 +541,7 @@ def handle_get_lineups(event, context):
     pipeline or erasing the morning projection.
 
     The slices are staged to the Working-* tables and the returned state is
-    lean: MakePredictions re-reads them instead of receiving the roster
+    lean: GetTims re-reads them instead of receiving the roster
     through Step Functions state.
 
     Args:

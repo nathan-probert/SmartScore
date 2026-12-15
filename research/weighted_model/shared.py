@@ -1,20 +1,44 @@
 import csv
 import os
-import sys
 
 import pandas as pd
+from dotenv import load_dotenv
+from supabase import create_client
 
-# player_archive pulls in config.py, which builds Supabase clients at import
-# time. These scripts already import service (same dependency chain), so the
-# Supabase env vars have always been required to run them locally.
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from player_archive import get_all_player_snapshots  # noqa: E402
+# Self-contained on purpose: this folder does not import the smartscore app.
+# Reads the Player-Snapshots archive straight from Supabase with the service
+# role key (the table has no public RLS policy).
+ENV = os.environ.get("ENV", "prod")
+SNAPSHOT_TABLE = f"Player-Snapshots-{ENV}"
+PAGE_SIZE = 1000
 
-PATH = "smartscore\\lib"
-DATA_PATH = f"{PATH}\\data.csv"
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATH = os.path.join(HERE, "data")
+DATA_PATH = os.path.join(PATH, "data.csv")
 
 # FEATURES = ["gpg", "hgpg", "five_gpg", "tgpg", "otga"]
 FEATURES = ["gpg", "hgpg", "five_gpg", "tgpg", "otga", "hppg", "otshga", "home"]
+
+
+def get_all_player_snapshots():
+    """Every archived snapshot, paged and ordered by the primary key."""
+    load_dotenv()
+    client = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"])
+    rows, start = [], 0
+    while True:
+        page = (
+            client.table(SNAPSHOT_TABLE)
+            .select("*")
+            .order("date")
+            .order("player_id")
+            .range(start, start + PAGE_SIZE - 1)
+            .execute()
+            .data
+        )
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        start += PAGE_SIZE
 
 
 def create_csv():

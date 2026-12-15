@@ -9,7 +9,6 @@ install:
 
 check-ci:
 	@echo "Checking CI configuration"
-	@$(MAKE) compile
 	@$(MAKE) lint
 	@$(MAKE) test
 
@@ -28,18 +27,6 @@ test-no-cov:
 integration:
 	@echo "Running AWS-dev integration tests with mocked NHL data"
 	@uv run pytest -v tests/integration
-
-compile:
-	@$(MAKE) compile_rust
-	@$(MAKE) compile_c
-
-compile_c:
-	@echo "Compiling C code"
-	@gcc -Wall -std=c99 -shared -o smartscore/compiled_code.so -fPIC smartscore/C/main.c
-
-compile_rust:
-	@echo "Compiling Rust code"
-	@uv run maturin develop -r --manifest-path smartscore/Rust/make_predictions/Cargo.toml
 
 get_odds:
 	@echo "Getting odds"

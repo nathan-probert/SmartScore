@@ -23,7 +23,6 @@ from event_handler import (
     handle_get_lineups,
     handle_get_tims,
     handle_load_working_set,
-    handle_make_predictions,
     handle_parse_teams,
     handle_save_players,
 )
@@ -134,14 +133,14 @@ def test_email_runs_after_the_projections_and_confirmation_phases():
     )
 
 
-def test_first_run_fetches_lineups_before_predictions():
+def test_first_run_fetches_lineups_before_tims():
     pipeline = _asl("player_processing_pipeline.asl.json")["States"]
 
     assert pipeline["CheckIfPlayersOutputIsEmpty"]["Default"] == "GetInjuries"
     assert pipeline["GetInjuries"]["Next"] == "GetGoalies"
     assert pipeline["GetGoalies"]["Next"] == "GetLineups"
-    assert pipeline["GetLineups"]["Next"] == "MakePredictions"
-    assert pipeline["MakePredictions"]["Next"] == "GetTims"
+    assert pipeline["GetLineups"]["Next"] == "GetTims"
+    assert "MakePredictions" not in pipeline
 
 
 def test_normal_run_archives_before_publishing():
@@ -227,7 +226,6 @@ def _run_chain(status):
         patch("event_handler.enrich_starting_goalies", return_value=[]),
         patch("event_handler.get_nhl_com_lineups", return_value=[]),
         patch("event_handler.get_rotowire_lineups", return_value=[]),
-        patch("event_handler.make_predictions_teams", side_effect=lambda p, t: p),
         patch("event_handler.get_tims", side_effect=lambda p, allow_empty=False: p),
     ):
         state = {"status": status, "players": players, "teams": _TEAMS}
@@ -236,8 +234,6 @@ def _run_chain(status):
         state = handle_get_injuries(state, {})
         state = handle_get_goalies(state, {})
         state = handle_get_lineups(state, {})
-        if status == "first_run":
-            state = handle_make_predictions(state, {})
         state = handle_get_tims(state, {})
         if status != "last_run":
             # ASL: last_run goes straight to PublishToDb and never archives.

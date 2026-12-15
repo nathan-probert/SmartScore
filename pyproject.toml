@@ -31,10 +31,8 @@ dev = [
     "pytest>=8.2.2,<9.0.0",
     "pytest-cov>=6.0.0,<7.0.0",
     "pandas>=3.0.0,<4.0.0",
-    "maturin>=1.8.2,<2.0.0",
     "boto3>=1.40.6,<2.0.0",
     "statelint>=2.0.0,<3.0.0",
-    "warp-lang>=1.11.0,<2.0.0",
     "pyyaml>=6.0.1,<7.0.0",
     # Only used by smartscore/scripts/port_mongo_snapshots.py, the one-off
     # #113 data port. Kept out of the main dependencies so it does not ship in
@@ -95,6 +93,15 @@ select = [
   "S101",
   "S105",
 ]
+"research/*" = [
+  "PLR0913",
+  "PLR0912",
+  "PLR0915",
+  "PLR2004",
+  "E741",
+  "S101",
+  "PLR0917",
+]
 "smartscore/scripts/*" = [
   "PLR0913", # Too many arguments in function definition
   "PLR0912", # Too many branches
@@ -140,7 +147,3 @@ testpaths = ["tests/unit"]
 markers = [
     "integration: runs against the deployed AWS stack and PostHog (opt-in)",
 ]
-
-[build-system]
-requires = ["maturin>=1.2"]
-build-backend = "maturin"
