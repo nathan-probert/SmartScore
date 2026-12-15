@@ -1,5 +1,9 @@
 #!/bin/bash
 
+# If this script starts packaging files from a new folder, add it to
+# DEPLOY_PATHS in .github/workflows/deploy.yml, or CI will skip deploys for
+# changes that only touch it.
+
 # one of {dev, prod}
 ENV=${ENV:-dev}  # If ENV is not set, default to "dev"
 
