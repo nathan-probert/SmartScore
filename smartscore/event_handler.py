@@ -32,6 +32,7 @@ from service import (
     merge_lineup_data,
     merge_players_and_teams,
     publish_public_db,
+    record_actual_lineups_for_yesterday,
     resolve_season_id,
     save_working_set,
     send_emails,
@@ -86,7 +87,8 @@ def _ensure_lineup_fields(players):
 @lambda_handler_error_responder
 def handle_backfill(event, context):
     """
-    Backfills the database with who scored for each game
+    Backfills the database with who scored for each game, then records the
+    actual lineups and starting goalies of recently completed games.
 
     Args:
         event (dict): Unused event data.
@@ -99,6 +101,7 @@ def handle_backfill(event, context):
               first_run chain still has it after the GetPlayers sub-machine.
     """
     backfill_dates()
+    record_actual_lineups_for_yesterday()
 
     output = {"statusCode": 200}
     return _carry_status(output, event)

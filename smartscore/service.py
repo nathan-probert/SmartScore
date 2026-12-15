@@ -13,6 +13,7 @@ from smartscore_info_client.models.player import Player, PlayerInfo
 from smartscore_info_client.models.team import GameTeam, TeamInfo
 from smartscore_info_client.utility import RateLimitError, exponential_backoff_request
 
+from actual_lineups import record_actual_lineups
 from constants import DAYS_TO_KEEP_HISTORIC_DATA, NUM_EXPECTED_PLAYERS
 from email_utility import send_email
 from feature_flags import NHL_MOCK_FLAG, is_feature_enabled
@@ -278,6 +279,16 @@ def get_tims(players, allow_empty=False):
                 print(f"Player id {id} not found in player list")
 
     return players
+
+
+def record_actual_lineups_for_yesterday():
+    """Store actual lines, pairs, PP units and goalie starters for recently
+    completed games (actual_lineups.py). Skipped on the mock NHL client,
+    which has no box score or shift-chart fixtures; never raises."""
+    if is_feature_enabled(NHL_MOCK_FLAG):
+        logger.info("Actual lineups: skipped (mock NHL client)")
+        return None
+    return record_actual_lineups(get_nhl_client(), get_date(subtract_days=1))
 
 
 def backfill_dates():
