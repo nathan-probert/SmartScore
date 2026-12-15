@@ -46,9 +46,9 @@ higher tolerance reports rounding as disagreement (measured: match rates get
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/validate.py
-    uv run python smartscore/scripts/backtrack/validate.py --env prod
-    uv run python smartscore/scripts/backtrack/validate.py --season 20232024 --tol 3
+    uv run python ml/validate.py
+    uv run python ml/validate.py --env prod
+    uv run python ml/validate.py --season 20232024 --tol 3
 """
 
 import argparse
@@ -61,11 +61,11 @@ from pathlib import Path
 # at module scope (not lazily) because the archive read happens throughout; the
 # ENV override below rebinds this module's ENV after import, since the table name
 # is built from it.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: E402
+from ml_config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: E402
 
-DB_PATH = Path(__file__).resolve().parents[3] / "data" / "raw_nhl.sqlite"
+DB_PATH = Path(__file__).resolve().parents[1] / "data" / "raw_nhl.sqlite"
 PAGE_SIZE = 1000
 
 

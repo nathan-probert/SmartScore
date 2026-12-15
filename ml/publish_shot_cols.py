@@ -32,9 +32,9 @@ sortable order inside shot_features() already matches the spec's rule.
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/publish_shot_cols.py --dry-run
-    uv run python smartscore/scripts/backtrack/publish_shot_cols.py --env dev
-    uv run python smartscore/scripts/backtrack/publish_shot_cols.py --env prod
+    uv run python ml/publish_shot_cols.py --dry-run
+    uv run python ml/publish_shot_cols.py --env dev
+    uv run python ml/publish_shot_cols.py --env prod
 """
 
 import argparse
@@ -47,7 +47,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.append(str(Path(__file__).resolve().parents[2]))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 from model import (  # noqa: E402
     RAW_DB,

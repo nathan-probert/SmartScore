@@ -42,8 +42,8 @@ input the run's morning path gets from the live snapshot instead.
 
 Usage (the nightly job)::
 
-    uv run python smartscore/scripts/backtrack/publish_daily_features.py --env prod
-    uv run python smartscore/scripts/backtrack/publish_daily_features.py --dry   # read-only: no writes at all
+    uv run python ml/publish_daily_features.py --env prod
+    uv run python ml/publish_daily_features.py --dry   # read-only: no writes at all
 """
 
 import argparse
@@ -57,8 +57,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 _here = Path(__file__).resolve()
-_root = _here.parents[3]
-sys.path.insert(0, str(_root / "smartscore"))
+_root = _here.parents[1]
+sys.path.insert(0, str(_here.parent))
 sys.path.insert(1, str(_here.parent))
 
 import backfill_missing_days  # noqa: E402  (same directory: the gap-fill, run against the materialized ledger)
@@ -70,8 +70,7 @@ LEDGER_TEAM_TABLE = "Team-Stats-backtrack-prod"
 import ml_ledger  # noqa: E402
 import model  # noqa: E402
 import nhl_client  # noqa: E402
-
-from config import SUPABASE_ADMIN_CLIENT  # noqa: E402
+from ml_config import SUPABASE_ADMIN_CLIENT  # noqa: E402
 
 # Hard-pinned per the shared-ledger doctrine (docs/backtrack_dev_deleted.md):
 # ONE feature table, whatever --env the caller passes - prod is the only

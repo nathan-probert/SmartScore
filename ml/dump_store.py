@@ -19,9 +19,9 @@ rewriting a multi-megabyte blob, which keeps the history small.
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/dump_store.py --export
-    uv run python smartscore/scripts/backtrack/dump_store.py --load
-    uv run python smartscore/scripts/backtrack/dump_store.py --list
+    uv run python ml/dump_store.py --export
+    uv run python ml/dump_store.py --load
+    uv run python ml/dump_store.py --list
 """
 
 import argparse
@@ -30,7 +30,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = REPO_ROOT / "data" / "raw_nhl.sqlite"
 DUMP_DIR = REPO_ROOT / "data" / "dumps"
 

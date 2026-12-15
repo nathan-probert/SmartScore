@@ -33,9 +33,9 @@ is no local-only copy of the truth anywhere.
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/ml_ledger.py pull  # bucket -> data/ledger/working.sqlite
-    uv run python smartscore/scripts/backtrack/ml_ledger.py push  # working.sqlite -> bucket (changed files only)
-    uv run python smartscore/scripts/backtrack/ml_ledger.py verify  # counts per season file vs the working db
+    uv run python ml/ml_ledger.py pull  # bucket -> data/ledger/working.sqlite
+    uv run python ml/ml_ledger.py push  # working.sqlite -> bucket (changed files only)
+    uv run python ml/ml_ledger.py verify  # counts per season file vs the working db
 """
 
 import argparse
@@ -49,13 +49,12 @@ from pathlib import Path
 import pandas as pd
 
 _here = Path(__file__).resolve()
-_root = _here.parents[3]
-sys.path.insert(0, str(_root / "smartscore"))
+_root = _here.parents[1]
+sys.path.insert(0, str(_here.parent))
 sys.path.insert(1, str(_here.parent))
 
 import ml_history_store  # noqa: E402  (same directory: the ledger's SQLite layer)
-
-from config import SUPABASE_ADMIN_CLIENT  # noqa: E402
+from ml_config import SUPABASE_ADMIN_CLIENT  # noqa: E402
 
 LEDGER_PREFIX = os.environ.get("ML_LEDGER_PREFIX", "ml/ledger").strip("/")
 
@@ -252,8 +251,7 @@ def pull(work_dir=None):
     )
     if not seasons:
         raise RuntimeError(
-            f"no ledger files under {LEDGER_BUCKET}/{LEDGER_PREFIX}/ - seed first: "
-            "uv run python smartscore/scripts/backtrack/ml_ledger.py seed"
+            f"no ledger files under {LEDGER_BUCKET}/{LEDGER_PREFIX}/ - seed first: uv run python ml/ml_ledger.py seed"
         )
     parts = {}
     for season in seasons:

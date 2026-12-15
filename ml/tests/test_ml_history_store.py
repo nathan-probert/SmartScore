@@ -13,11 +13,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "smartscore"))
-sys.path.insert(1, str(ROOT / "smartscore" / "scripts" / "backtrack"))
+sys.path.insert(1, str(ROOT / "ml"))
 
-_spec = importlib.util.spec_from_file_location(
-    "ml_history_store", ROOT / "smartscore" / "scripts" / "backtrack" / "ml_history_store.py"
-)
+_spec = importlib.util.spec_from_file_location("ml_history_store", ROOT / "ml" / "ml_history_store.py")
 mls = importlib.util.module_from_spec(_spec)
 sys.modules["ml_history_store"] = mls
 _spec.loader.exec_module(mls)
@@ -238,9 +236,7 @@ def test_backfill_routes_to_sqlite(store):
     ML_HISTORY_BACKEND=sqlite nothing touches the (mocked) Supabase client,
     an un-bootstrapped store reads as the empty-ledger state (None), and
     the raw-column probe is constant True."""
-    spec = importlib.util.spec_from_file_location(
-        "backfill_under_store", ROOT / "smartscore" / "scripts" / "backtrack" / "backfill_missing_days.py"
-    )
+    spec = importlib.util.spec_from_file_location("backfill_under_store", ROOT / "ml" / "backfill_missing_days.py")
     bf = importlib.util.module_from_spec(spec)
     sys.modules["backfill_under_store"] = bf
     spec.loader.exec_module(bf)

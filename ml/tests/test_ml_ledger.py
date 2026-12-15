@@ -21,7 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "smartscore"))
-sys.path.insert(1, str(ROOT / "smartscore" / "scripts" / "backtrack"))
+sys.path.insert(1, str(ROOT / "ml"))
 
 patcher = patch("supabase.create_client", return_value=MagicMock())
 patcher.start()
@@ -36,7 +36,7 @@ def _load(name):
     data/raw_nhl.sqlite does not exist)."""
     if name in sys.modules:
         return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, ROOT / "smartscore" / "scripts" / "backtrack" / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "ml" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)

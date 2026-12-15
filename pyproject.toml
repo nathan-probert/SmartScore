@@ -68,24 +68,32 @@ select = [
   # (never user-supplied file: or custom schemes).
   "S310",
 ]
-"smartscore/scripts/backtrack/ml_history_store.py" = [
+"ml/ml_history_store.py" = [
   # S608 audit is satisfied by construction: every identifier in the f-string
   # SQL is a module constant (TABLE_MAP names, the migrations' column lists,
   # PRIMARY_KEYS) and every value is a bound parameter - no user-supplied
   # string ever reaches a statement.
   "S608",
 ]
-"smartscore/scripts/backtrack/ml_ledger.py" = [
+"ml/ml_ledger.py" = [
   # Same by-construction audit as ml_history_store.py: table names come from
   # TABLE_MAP, season file paths from the split; values are bound parameters.
   "S608",
 ]
-"smartscore/scripts/backtrack/publish_daily_features.py" = [
+"ml/publish_daily_features.py" = [
   # Same by-construction audit: the one f-string SELECT names a module
   # constant table from TABLE_MAP; the read is parameter-free.
   "S608",
 ]
 "tests/*" = [
+  "D",
+  "S",
+  "PLR2004",
+  "ARG001",
+  "S101",
+  "S105",
+]
+"ml/tests/*" = [
   "D",
   "S",
   "PLR2004",
@@ -103,6 +111,13 @@ select = [
   "PLR0917",
 ]
 "smartscore/scripts/*" = [
+  "PLR0913", # Too many arguments in function definition
+  "PLR0912", # Too many branches
+  "PLR0915", # Too many statements
+  "PLR2004", # Magic value
+  "E741",    # Ambiguous variable name
+]
+"ml/*" = [
   "PLR0913", # Too many arguments in function definition
   "PLR0912", # Too many branches
   "PLR0915", # Too many statements
@@ -142,8 +157,8 @@ exclude_lines = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["smartscore", "smartscore/scripts/backtrack"]
-testpaths = ["tests/unit"]
+pythonpath = ["smartscore", "ml"]
+testpaths = ["tests/unit", "ml/tests"]
 markers = [
     "integration: runs against the deployed AWS stack and PostHog (opt-in)",
 ]

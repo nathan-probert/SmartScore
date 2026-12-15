@@ -142,12 +142,12 @@ expressed in the unit itself).
 # ── daily data capture: refresh to the prior day's finals, then publish ─────
 # 1) 03:30 ET: re-walk season schedule + incremental crawl/derive/lineups/feeds
 #    (late-night games finish after midnight; 03:30 clears their shift charts)
-30 3 * * *  rm -f /home/nathan/code/SmartScore-backtrack/data/cache/schedule-20262027.json && cd /home/nathan/code/SmartScore-backtrack && .venv/bin/python smartscore/scripts/backtrack/run_background.py --name bt-202627d --cmd build --season 20262027 >> /home/nathan/code/SmartScore-backtrack/data/bg/daily-build-cron.log 2>&1
+30 3 * * *  rm -f /home/nathan/code/SmartScore-backtrack/data/cache/schedule-20262027.json && cd /home/nathan/code/SmartScore-backtrack && .venv/bin/python ml/run_background.py --name bt-202627d --cmd build --season 20262027 >> /home/nathan/code/SmartScore-backtrack/data/bg/daily-build-cron.log 2>&1
 # 2) 04:20 ET: publish everything the store now holds (derive included), @prod
-20 4 * * *  cd /home/nathan/code/SmartScore-backtrack && ENV=prod .venv/bin/python smartscore/scripts/backtrack/local_store.py --publish 20262027 && ENV=prod .venv/bin/python smartscore/scripts/backtrack/local_store.py --publish-team 20262027 && ENV=prod .venv/bin/python smartscore/scripts/backtrack/local_store.py --publish-goalies 20262027 >> /home/nathan/code/SmartScore-backtrack/data/bg/daily-publish-cron.log 2>&1
+20 4 * * *  cd /home/nathan/code/SmartScore-backtrack && ENV=prod .venv/bin/python ml/local_store.py --publish 20262027 && ENV=prod .venv/bin/python ml/local_store.py --publish-team 20262027 && ENV=prod .venv/bin/python ml/local_store.py --publish-goalies 20262027 >> /home/nathan/code/SmartScore-backtrack/data/bg/daily-publish-cron.log 2>&1
 # 3) 04:40 ET (after the publish): sanity so the morning starts with evidence,
 #    not hope; add the dev tables too if you want both turtles raced
-40 4 * * *  cd /home/nathan/code/SmartScore-backtrack && .venv/bin/python smartscore/scripts/backtrack/daily_sanity.py --env prod >> /home/nathan/code/SmartScore-backtrack/data/bg/daily-sanity-cron.log 2>&1
+40 4 * * *  cd /home/nathan/code/SmartScore-backtrack && .venv/bin/python ml/daily_sanity.py --env prod >> /home/nathan/code/SmartScore-backtrack/data/bg/daily-sanity-cron.log 2>&1
 # 4) 09:45 / 09:55 ET: nightly fidelity vs yesterday's actuals (already
 #    designed in FEED_FIDELITY_RUNBOOK.md §Nightly schedule - keep those lines)
 ```
@@ -172,7 +172,7 @@ WorkingDirectory=/home/nathan/code/SmartScore-backtrack
 Environment=PATH=/home/nathan/.local/bin:/usr/local/bin:/usr/bin:/bin
 # delete the season schedule cache so season_games() re-walks and discovers
 # newly FINAL games (see §2 - without this the build is a silent no-op)
-ExecStart=/bin/sh -c 'rm -f data/cache/schedule-20262027.json && .venv/bin/python smartscore/scripts/backtrack/run_background.py --name bt-202627d --cmd build --season 20262027'
+ExecStart=/bin/sh -c 'rm -f data/cache/schedule-20262027.json && .venv/bin/python ml/run_background.py --name bt-202627d --cmd build --season 20262027'
 ```
 
 `/etc/systemd/system/daily-data-build.timer`:
@@ -192,7 +192,7 @@ WantedBy=timers.target
 `daily-data-publish.service` / `.timer` mirror the build pair with
 `OnCalendar=*-*-* 04:20 America/Toronto` and
 `ExecStart=/home/nathan/code/SmartScore-backtrack/.venv/bin/python
-smartscore/scripts/backtrack/local_store.py --publish 20262027`, plus
+ml/local_store.py --publish 20262027`, plus
 `--publish-team` and `--publish-goalies` lines (all with `Environment=ENV=prod`),
 and the same coupling: a `Publish` unit `After=` + `Requires=` the build unit's
 `daily-data-build.service`.
@@ -218,16 +218,16 @@ Local store freshness and per-day counts — or just run the script:
 
 ```bash
 cd /home/nathan/code/SmartScore-backtrack
-.venv/bin/python smartscore/scripts/backtrack/local_store.py --stats
-.venv/bin/python smartscore/scripts/backtrack/daily_sanity.py --env prod   # § example output below
+.venv/bin/python ml/local_store.py --stats
+.venv/bin/python ml/daily_sanity.py --env prod   # § example output below
 
 sqlite3 via python (no sqlite3 CLI on this host):
 .venv/bin/python -c "import sqlite3; c=sqlite3.connect('file:data/raw_nhl.sqlite?mode=ro', uri=True); \
  print(c.execute(\"SELECT game_date, count(*) FROM player_games WHERE season='20262027' GROUP BY game_date ORDER BY game_date DESC LIMIT 7\").fetchall())"
 
 # latest build state / alive-pid / log tail:
-.venv/bin/python smartscore/scripts/backtrack/run_background.py --name bt-202627d --status
-.venv/bin/python smartscore/scripts/backtrack/run_background.py --name bt-202627d --tail 40
+.venv/bin/python ml/run_background.py --name bt-202627d --status
+.venv/bin/python ml/run_background.py --name bt-202627d --tail 40
 tail -50 data/bg/daily-build-cron.log          # installed-cron tail (once installed)
 
 # log presence per expectation (for batch evidence keeping):

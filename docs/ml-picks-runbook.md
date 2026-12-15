@@ -2,11 +2,11 @@
 
 Replaces the retired `docs/aws-predict-lambda-runbook.md`. Authored against
 `branch feat/final-clean` and verified against
-`smartscore/scripts/backtrack/run_daily_picks.py` (the former Lambda
+`ml/run_daily_picks.py` (the former Lambda
 handler's logic, unchanged),
 `.github/workflows/ml-picks.yml`, `smartscore/utility.py` (save_to_db via
-publish_public_db), `smartscore/scripts/backtrack/train_export.py`, and
-`smartscore/scripts/backtrack/MODEL_NOTES.md`. Owner rules, binding:
+publish_public_db), `ml/train_export.py`, and
+`ml/MODEL_NOTES.md`. Owner rules, binding:
 
   * training NEVER runs in CI or on AWS — it is owner-invoked, local, and
     on-demand (`train_export.py`, unchanged);
@@ -285,7 +285,7 @@ ALTER TABLE "Player-Game-Raw-Markers-prod" ENABLE ROW LEVEL SECURITY;
 Then complete the per-row fill (PostgREST/service-role WRITES are permitted
 once the columns exist; the top-up is data-DML only):
 `make topup-raw-game-cols ENV=prod` (equivalent:
-`uv run python smartscore/scripts/backtrack/topup_raw_game_cols.py
+`uv run python ml/topup_raw_game_cols.py
 --env prod`, idempotent PK upserts over the ~623k prod history rows; add
 `SPOT_CHECK=1` to verify-and-exit). If instead PATH A was taken, this is
 the same one-shot top-up — unchanged.
@@ -445,7 +445,7 @@ re-fill confirmed; mean_max_prob 0.9481 with top-of-group Cutter Gauthier
     # c. local on-demand train + export + upload
     make train-ml-export ENV=prod THROUGH=<latest> SEED=0
     #    (equivalently: uv run --with lightgbm==4.7.0 python \
-    #     smartscore/scripts/backtrack/train_export.py --env prod \
+    #     ml/train_export.py --env prod \
     #     --source supabase --through-date <latest> --seed 0 --upload)
 
 The **artifact-fact convention**: the newest artifact is always "whatever
@@ -511,7 +511,7 @@ Artifact refresh (section 2c) with NO AWS at all:
 
     make train-ml-export ENV=prod THROUGH=<latest> SEED=0  # S3 unchanged, needs AWS
     # NO-AWS equivalent (uploads to Supabase Storage bucket ml-artifacts):
-    uv run --with lightgbm==4.7.0 python smartscore/scripts/backtrack/train_export.py \
+    uv run --with lightgbm==4.7.0 python ml/train_export.py \
         --env prod --source supabase --through-date <latest> --seed 0 \
         --upload --storage-bucket ml-artifacts
 
@@ -531,7 +531,7 @@ registry, no image, and no alias anymore.)
 ## 4. Expected accuracy by artifact vintage (measured, no tuning since)
 
 Pooled out-of-fold pick accuracy (one pick per tims group/day). Source:
-`smartscore/scripts/backtrack/MODEL_NOTES.md` (96f0ff2 cache rows) and the
+`ml/MODEL_NOTES.md` (96f0ff2 cache rows) and the
 same file's era table.
 
 | vintage / era                                  | ensemble | LGBM    | hgpg    | gpg     |
@@ -827,7 +827,7 @@ cannot recreate them (backtrack migrations are prod-pinned:
   `SHARED_HISTORY_TABLE` / `SHARED_TEAM_TABLE` / `SHARED_GOALIE_TABLE` in
   `run_daily_picks.py` (the deleted-shell guard for any script that still
   resolves a `-dev` backtrack name stays available:
-  `smartscore/scripts/backtrack/deleted_env_tables.py`).
+  `ml/deleted_env_tables.py`).
 
 ## 11. Deleting the -dev backtrack table shells (rows deleted 2026-10-24; shells pending owner DROP)
 

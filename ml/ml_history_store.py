@@ -51,8 +51,8 @@ explicit NULL), so the caller's lane split stays correct without change.
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/ml_history_store.py --bootstrap   # one-shot Supabase copy
-    uv run python smartscore/scripts/backtrack/ml_history_store.py --verify     # counts vs Supabase
+    uv run python ml/ml_history_store.py --bootstrap   # one-shot Supabase copy
+    uv run python ml/ml_history_store.py --verify     # counts vs Supabase
 """
 
 import argparse
@@ -67,11 +67,11 @@ from pathlib import Path
 import pandas as pd
 
 _here = Path(__file__).resolve()
-_root = _here.parents[3]
-sys.path.insert(0, str(_root / "smartscore"))
+_root = _here.parents[1]
+sys.path.insert(0, str(_here.parent))
 sys.path.insert(1, str(_here.parent))
 
-from config import SUPABASE_ADMIN_CLIENT  # noqa: E402
+from ml_config import SUPABASE_ADMIN_CLIENT  # noqa: E402
 
 # The Supabase table name -> SQLite table name. The Supabase names carry the
 # -prod suffix and hyphens (Postgres identifier quoting); the SQLite names
@@ -232,7 +232,7 @@ def connect(readonly=True):
     if readonly and not path.exists():
         raise RuntimeError(
             f"the local history store {path} does not exist yet - bootstrap it first: "
-            "uv run python smartscore/scripts/backtrack/ml_history_store.py --bootstrap "
+            "uv run python ml/ml_history_store.py --bootstrap "
             "(or point ML_HISTORY_DB at an existing store)"
         )
     path.parent.mkdir(parents=True, exist_ok=True)

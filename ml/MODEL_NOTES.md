@@ -140,7 +140,7 @@ Test a real feed before switching the default.
 cd SmartScore-backtrack
 for s in 0 1 3; do
   OMP_NUM_THREADS=2 LGBM_N_JOBS=2 uv run --with lightgbm==4.7.0 python \
-    smartscore/scripts/backtrack/model.py --env dev --model ensemble \
+    ml/model.py --env dev --model ensemble \
     --seed "$s" --split kfold --splits 5 --train-subset all
 done
 ```
@@ -1218,7 +1218,7 @@ Verdict: neither config beats a on **both** seeds by +0.5pp; each is mixed
 
 ### V9-projected-lineups — prior-games lineup projector (reverted)
 
-Stage-1 module: `smartscore/scripts/backtrack/lineup_project.py` (deleted in
+Stage-1 module: `ml/lineup_project.py` (deleted in
 `chore/clean-tree`; blob at `c82b2e7`) writes
 `data/ml/projected_lineups.csv` (427,240 rows) in 15.9s, with no `model.py`
 change. It emits methods a/b/c plus per-method confidence columns.
@@ -1612,14 +1612,14 @@ call returned data. Per season:
 ```bash
 export ENV=dev
 for SEASON in 20132014 20142015 20152016 20162017; do
-  uv run python smartscore/scripts/backtrack/local_store.py --build "$SEASON"
-  uv run python smartscore/scripts/backtrack/local_store.py --derive "$SEASON"
-  uv run python smartscore/scripts/backtrack/local_store.py --lineups "$SEASON"
-  uv run python smartscore/scripts/backtrack/local_store.py --feeds "$SEASON"
-  uv run python smartscore/scripts/backtrack/local_store.py --publish "$SEASON"
-  uv run python smartscore/scripts/backtrack/local_store.py --publish-team "$SEASON"
-  uv run python smartscore/scripts/backtrack/local_store.py --publish-goalies "$SEASON"
-  uv run python smartscore/scripts/backtrack/dump_store.py --export --season "$SEASON"
+  uv run python ml/local_store.py --build "$SEASON"
+  uv run python ml/local_store.py --derive "$SEASON"
+  uv run python ml/local_store.py --lineups "$SEASON"
+  uv run python ml/local_store.py --feeds "$SEASON"
+  uv run python ml/local_store.py --publish "$SEASON"
+  uv run python ml/local_store.py --publish-team "$SEASON"
+  uv run python ml/local_store.py --publish-goalies "$SEASON"
+  uv run python ml/dump_store.py --export --season "$SEASON"
 done
 ```
 
@@ -1686,7 +1686,7 @@ rerun (the chunked cache already has 617,310 rows).
 
 ### V16- collect: projected-lineup persistence
 
-Shipped `smartscore/scripts/backtrack/snapshot_projected.py` (worktree
+Shipped `ml/snapshot_projected.py` (worktree
 `SmartScore-backtrack`, branch `backtrack-recon`): a standalone collector that
 reads the two public pre-game lineup sources the live pipeline reads (NHL.com's
 daily lineup-projections article and RotoWire), matches both onto that date's
@@ -1754,7 +1754,7 @@ for the exact file, the `notes_v16_*` run notebooks, and the tracked
 were untracked and are gone).
 
 Command shape for every arm: `OMP_NUM_THREADS=2 LGBM_N_JOBS=2 uv run --with
-lightgbm==4.7.0 python smartscore/scripts/backtrack/<script> --env dev
+lightgbm==4.7.0 python ml/<script> --env dev
 --seed {1,3}`:
 
 - V16-exposure: `exp_exposure.py` — self-contained (base + exposure arms, ensemble + LGBM). Code deleted in chore/clean-tree; see commit c82b2e7 in history.

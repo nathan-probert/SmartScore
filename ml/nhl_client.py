@@ -65,7 +65,7 @@ DEFAULT_DELAY_SECONDS = 0.34
 # Inside smartscore/ any cache would ride "cp -r smartscore/*" at deploy time
 # and only the deploy script's "rm -rf output/scripts" prunes it; outside, it
 # is structurally unreachable from a runtime package.
-CACHE_DIR = Path(__file__).resolve().parents[3] / "data" / "cache"
+CACHE_DIR = Path(__file__).resolve().parents[1] / "data" / "cache"
 
 # Last-request timestamp for the throttle, held in a one-element list rather than
 # a module global so _throttle stays a plain function (ruff PLW0603).

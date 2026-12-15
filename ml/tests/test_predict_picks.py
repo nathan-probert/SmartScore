@@ -1,6 +1,6 @@
 """Unit tests for the predict-only ML picks daily pass (no AWS, no Supabase).
 
-The entry point under test is smartscore/scripts/backtrack/run_daily_picks.py
+The entry point under test is ml/run_daily_picks.py
 (the former Lambda handler's logic, now driven by the scheduled
 .github/workflows/ml-picks.yml run). Stubbed surfaces: boto3.client("s3")
 returns an in-memory fake (the bundle is joblib-dumped into a BytesIO), the
@@ -31,7 +31,7 @@ import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[0:0] = [str(ROOT / "smartscore"), str(ROOT / "smartscore" / "scripts" / "backtrack")]
+sys.path[0:0] = [str(ROOT / "ml")]
 
 
 # sys.path bootstrap precedes these imports deliberately (see above)
@@ -44,7 +44,7 @@ sys.path[0:0] = [str(ROOT / "smartscore"), str(ROOT / "smartscore" / "scripts" /
 # file's `mod` refers to (a second exec_module would clobber the entry and a
 # name-keyed patch would land on the wrong module object -> cross-file
 # pollution, 26 failures when the files share a session).
-_run_dp_path = ROOT / "smartscore" / "scripts" / "backtrack" / "run_daily_picks.py"
+_run_dp_path = ROOT / "ml" / "run_daily_picks.py"
 mod = sys.modules.get("run_daily_picks")
 if not hasattr(mod, "__file__") or Path(mod.__file__).resolve() != _run_dp_path.resolve():
     _SPEC = importlib.util.spec_from_file_location("run_daily_picks", _run_dp_path)  # noqa: E402
@@ -56,7 +56,7 @@ if not hasattr(mod, "__file__") or Path(mod.__file__).resolve() != _run_dp_path.
 # pattern, no Supabase config manufactured (refresh_store deliberately
 # imports no config module).
 _RSPEC = importlib.util.spec_from_file_location(  # noqa: E402
-    "refresh_store", ROOT / "smartscore" / "scripts" / "backtrack" / "refresh_store.py"
+    "refresh_store", ROOT / "ml" / "refresh_store.py"
 )
 refresh_mod = importlib.util.module_from_spec(_RSPEC)
 sys.modules["refresh_store"] = refresh_mod
@@ -1160,16 +1160,14 @@ def _fresh_import_with_env(monkeypatch, env_value=None):
     monkeypatch.setattr(sys.modules["dotenv"], "load_dotenv", lambda *args, **kwargs: False)
 
     spec = importlib.util.spec_from_file_location(
-        f"config_envprobe_{env_value or 'unset'}", ROOT / "smartscore" / "config.py"
+        f"config_envprobe_{env_value or 'unset'}", ROOT / "ml" / "ml_config.py"
     )
     fresh_config = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, "config", fresh_config)
+    monkeypatch.setitem(sys.modules, "ml_config", fresh_config)
     spec.loader.exec_module(fresh_config)
 
     name = f"run_daily_picks_envprobe_{env_value or 'unset'}"
-    spec = importlib.util.spec_from_file_location(
-        name, ROOT / "smartscore" / "scripts" / "backtrack" / "run_daily_picks.py"
-    )
+    spec = importlib.util.spec_from_file_location(name, ROOT / "ml" / "run_daily_picks.py")
     fresh = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, fresh)
     spec.loader.exec_module(fresh)

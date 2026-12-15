@@ -33,12 +33,10 @@ import pandas as pd
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[0:0] = [str(ROOT / "smartscore"), str(ROOT / "smartscore" / "scripts" / "backtrack")]
+sys.path[0:0] = [str(ROOT / "ml")]
 
 
-_SPEC = importlib.util.spec_from_file_location(
-    "run_daily_picks", ROOT / "smartscore" / "scripts" / "backtrack" / "run_daily_picks.py"
-)
+_SPEC = importlib.util.spec_from_file_location("run_daily_picks", ROOT / "ml" / "run_daily_picks.py")
 # Reuse the module tests/unit/test_predict_picks.py already loaded under the
 # canonical "run_daily_picks" name when this file shares a session with it:
 # BOTH files patch by string key ("run_daily_picks.SUPABASE_ADMIN_CLIENT"),
