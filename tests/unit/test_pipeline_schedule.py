@@ -1,11 +1,11 @@
-"""Guards on the two-phase daily schedule and the pipeline's data ordering.
+"""Guards on the daily schedule and the pipeline's data ordering.
 
-The deterministic 08:00 UTC execution is the safety net. The mid-morning
-executions are what actually pick up the NHL.com projections article and the
-RotoWire goalie/injury tables, which are posted/updated after the 03:00-04:00
-ET run. These assertions fail if a rule drifts to the wrong hour, if a
-mid-morning rule ever passes ``last_game``, or if predictions/archiving move
-back ahead of the lineup fetch.
+The deterministic 08:00 UTC execution does yesterday's work and builds the
+day's list. The single 15:30 UTC refresh picks up the NHL.com projections
+article, the RotoWire goalie/injury tables and confirmed starters right
+before the 15:45 UTC email. These assertions fail if a rule drifts to the
+wrong hour, if the refresh ever passes ``last_game``, or if
+predictions/archiving move back ahead of the lineup fetch.
 """
 
 import json
@@ -72,65 +72,49 @@ def test_deterministic_phase_stays_at_0800_utc():
     assert _target_state_machines("DailyStepFunctionTrigger") == ["PlayerProcessingPipeline"]
 
 
-def test_projections_phase_runs_mid_morning_as_normal_run():
-    rule = _rule("ProjectionsStepFunctionTrigger")
+def test_one_daytime_refresh_runs_before_the_email_as_normal_run():
+    rule = _rule("ConfirmationStepFunctionTrigger")
 
-    # 14:30 UTC = 10:30 EDT / 09:30 EST.
-    assert rule["ScheduleExpression"] == "cron(30 14 * * ? *)"
+    # 15:30 UTC = 10:30 EST / 11:30 EDT.
+    assert rule["ScheduleExpression"] == "cron(30 15 * * ? *)"
     assert rule["State"] == "ENABLED"
-    assert _target_state_machines("ProjectionsStepFunctionTrigger") == ["PlayerProcessingPipeline"]
+    assert _target_state_machines("ConfirmationStepFunctionTrigger") == ["PlayerProcessingPipeline"]
 
     targets = rule["Targets"]
     assert len(targets) == 1
     assert json.loads(targets[0]["Input"]) == {"source": "eventBridge"}
     assert "last_game" not in targets[0]["Input"]
-
-
-def test_confirmation_phase_runs_after_the_morning_skate():
-    rule = _rule("ConfirmationStepFunctionTrigger")
-
-    # 15:15 UTC = 11:15 EDT / 10:15 EST.
-    assert rule["ScheduleExpression"] == "cron(30 15 * * ? *)"
-    assert _target_state_machines("ConfirmationStepFunctionTrigger") == ["PlayerProcessingPipeline"]
-    assert "last_game" not in rule["Targets"][0]["Input"]
 
 
 @pytest.mark.parametrize(
-    ("logical_id", "cron"),
-    [
-        ("LineupRefreshStepFunctionTrigger", "cron(0 17 * * ? *)"),  # 13:00 EDT / 12:00 EST
-        ("EveningRefreshStepFunctionTrigger", "cron(0 20 * * ? *)"),  # 16:00 EDT / 15:00 EST
-    ],
+    "logical_id",
+    ["ProjectionsStepFunctionTrigger", "LineupRefreshStepFunctionTrigger", "EveningRefreshStepFunctionTrigger"],
 )
-def test_later_refreshes_are_normal_runs_without_last_game(logical_id, cron):
-    """Archive/site refreshes: same pipeline, never last_game, never a new email."""
-    rule = _rule(logical_id)
-
-    assert rule["ScheduleExpression"] == cron
-    assert rule["State"] == "ENABLED"
-    assert _target_state_machines(logical_id) == ["PlayerProcessingPipeline"]
-
-    targets = rule["Targets"]
-    assert len(targets) == 1
-    assert json.loads(targets[0]["Input"]) == {"source": "eventBridge"}
-    assert "last_game" not in targets[0]["Input"]
+def test_retired_refreshes_stay_gone(logical_id):
+    """The 9:30 AM, 12 PM and 3 PM ET refreshes were cut in Dec 2026."""
+    assert logical_id not in TEMPLATE["Resources"]
 
 
-def test_email_runs_after_the_projections_and_confirmation_phases():
+def test_only_the_morning_and_daytime_runs_are_fixed_schedules():
+    """Per-game restarts come from schedule_run, not the template."""
+    pipeline_rules = sorted(
+        logical_id
+        for logical_id, resource in TEMPLATE["Resources"].items()
+        if resource["Type"] == "AWS::Events::Rule"
+        and _target_state_machines(logical_id) == ["PlayerProcessingPipeline"]
+    )
+    assert pipeline_rules == ["ConfirmationStepFunctionTrigger", "DailyStepFunctionTrigger"]
+
+
+def test_email_runs_after_the_daytime_refresh():
     rule = _rule("DailySendEmailTrigger")
 
-    # 15:45 UTC = 11:45 EDT / 10:45 EST, after both refreshes.
+    # 15:45 UTC = 10:45 EST / 11:45 EDT, 15 minutes after the refresh.
     assert rule["ScheduleExpression"] == "cron(45 15 * * ? *)"
     assert _target_state_machines("DailySendEmailTrigger") == ["NotifyUsers"]
 
-    projections = _rule("ProjectionsStepFunctionTrigger")["ScheduleExpression"]
     confirmation = _rule("ConfirmationStepFunctionTrigger")["ScheduleExpression"]
-    email = rule["ScheduleExpression"]
-    assert (projections, confirmation, email) == (
-        "cron(30 14 * * ? *)",
-        "cron(30 15 * * ? *)",
-        "cron(45 15 * * ? *)",
-    )
+    assert (confirmation, rule["ScheduleExpression"]) == ("cron(30 15 * * ? *)", "cron(45 15 * * ? *)")
 
 
 def test_first_run_fetches_lineups_before_tims():
