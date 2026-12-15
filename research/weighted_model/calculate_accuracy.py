@@ -11,11 +11,10 @@ import sys
 from collections import defaultdict
 from datetime import datetime
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import make_predictions_rust
+from baseline import get_min_max  # noqa: E402
 from shared import get_data
-
-from service import get_min_max
 
 
 def create_min_max_dict(min_max):

@@ -63,7 +63,7 @@ def test_get_published_picks_reads_today(mock_get_picks):
 
 @patch("service.put_working_set")
 def test_save_working_set_stamps_today(mock_put):
-    """MakePredictions/GetTims persist the slices under today's date."""
+    """GetLineups/GetTims persist the slices under today's date."""
     players = [{"id": 1}]
     teams = [{"team_id": 10}]
 

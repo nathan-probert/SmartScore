@@ -5,7 +5,6 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, List, Set
 
-import make_predictions_rust
 import pytz
 import requests
 from aws_lambda_powertools import Logger
@@ -14,7 +13,7 @@ from smartscore_info_client.models.player import Player, PlayerInfo
 from smartscore_info_client.models.team import GameTeam, TeamInfo
 from smartscore_info_client.utility import RateLimitError, exponential_backoff_request
 
-from constants import DAYS_TO_KEEP_HISTORIC_DATA, NUM_EXPECTED_PLAYERS, WEIGHTS
+from constants import DAYS_TO_KEEP_HISTORIC_DATA, NUM_EXPECTED_PLAYERS
 from email_utility import send_email
 from feature_flags import NHL_MOCK_FLAG, is_feature_enabled
 from mock_nhl_client import MockNHLClient
@@ -245,89 +244,6 @@ def get_players_from_team(team):
                     stats=_stats_rate_limit_aware(nhl_client, player["id"]),
                 )
             )
-
-    return players
-
-
-def get_min_max():
-    # hardcoding min_max for now
-    min_max = {
-        "gpg": {"min": 0.0, "max": 2.0},
-        "hgpg": {"min": 0.0, "max": 2.0},
-        "five_gpg": {"min": 0.0, "max": 2.0},
-        "tgpg": {"min": 0.0, "max": 4.0},
-        "otga": {"min": 0.0, "max": 4.0},
-        "otshga": {"min": 0.0, "max": 1.12},
-        "hppg": {"min": 0.0, "max": 0.314},
-    }
-    return min_max
-
-
-def make_predictions_teams(players, teams):
-    """Score lean players by joining team stats from the relational teams list.
-
-    Hard cutover: ``teams`` is required (one entry per team, keyed by numeric
-    ``team_id``). Players carry only skater stats + ``team_id``; team-level
-    fields (tgpg/otga/otshga/home) come exclusively from the join. Missing
-    teams fail fast so a bad slate surfaces instead of silently scoring.
-    """
-    teams_by_id = {}
-    for team in teams or []:
-        if isinstance(team, dict) and team.get("team_id") is not None:
-            teams_by_id[team["team_id"]] = team
-    if not teams_by_id:
-        raise ValueError("make_predictions_teams requires a non-empty relational teams list")
-
-    rust_players = []
-    for player in players:
-        team = teams_by_id.get(player.get("team_id"))
-        if team is None:
-            raise KeyError(f"No team entry for player {player.get('name')} (team_id={player.get('team_id')})")
-        gpg = player["gpg"]
-        hgpg = player["hgpg"]
-        five_gpg = player["five_gpg"]
-        tgpg = team["tgpg"]
-        otga = team["otga"]
-        otshga = team["otshga"]
-        hppg = player["hppg"]
-        is_home = team["home"]
-        rust_players.append(
-            make_predictions_rust.PlayerInfo(
-                gpg=gpg,
-                hgpg=hgpg,
-                five_gpg=five_gpg,
-                tgpg=tgpg,
-                otga=otga,
-                otshga=otshga,
-                hppg=hppg,
-                is_home=is_home,
-                hppg_otshga=0.0,
-            )
-        )
-
-    min_max_vals = get_min_max()
-    min_max = make_predictions_rust.MinMax(
-        min_gpg=min_max_vals["gpg"]["min"],
-        max_gpg=min_max_vals["gpg"]["max"],
-        min_hgpg=min_max_vals["hgpg"]["min"],
-        max_hgpg=min_max_vals["hgpg"]["max"],
-        min_five_gpg=min_max_vals["five_gpg"]["min"],
-        max_five_gpg=min_max_vals["five_gpg"]["max"],
-        min_tgpg=min_max_vals["tgpg"]["min"],
-        max_tgpg=min_max_vals["tgpg"]["max"],
-        min_otga=min_max_vals["otga"]["min"],
-        max_otga=min_max_vals["otga"]["max"],
-        min_hppg=min_max_vals["hppg"]["min"],
-        max_hppg=min_max_vals["hppg"]["max"],
-        min_otshga=min_max_vals["otshga"]["min"],
-        max_otshga=min_max_vals["otshga"]["max"],
-    )
-    rust_probabilities = make_predictions_rust.predict(rust_players, min_max, WEIGHTS)
-    for i, player in enumerate(players):
-        # Rust's weighted-average prediction is the site's *legacy* score.
-        # `stat` is intentionally left unset here: it is filled later by the ML
-        # pass (run_daily_picks) directly, so the two never need copying over.
-        player["legacy_stat"] = rust_probabilities[i]
 
     return players
 

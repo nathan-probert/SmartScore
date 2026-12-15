@@ -33,20 +33,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[0:0] = [str(ROOT / "smartscore"), str(ROOT / "smartscore" / "scripts" / "backtrack")]
 
-# constants.py expects the compiled prediction wheel (make compile) at import
-# time; save_to_db's code path only reads constant strings. Stub the wheel the
-# way tests/unit/conftest.py stubs supabase - the integration compile is not a
-# dependency of unit-testing the pick assembly.
-_rust_stub = types.ModuleType("make_predictions_rust")
-
-
-class _StubWeights:  # noqa: N801
-    def __init__(self, **_kwargs):
-        self.__dict__.update(_kwargs)
-
-
-_rust_stub.Weights = _StubWeights
-sys.modules.setdefault("make_predictions_rust", _rust_stub)
 
 # sys.path bootstrap precedes these imports deliberately (see above)
 # (bootstrap deliberately precedes these imports)

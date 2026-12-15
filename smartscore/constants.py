@@ -1,5 +1,3 @@
-import make_predictions_rust
-
 DRAFTKINGS_NHL_ID = 42133
 DRAFTKINGS_GOAL_SCORER_CATEGORY = 1190
 DRAFTKINGS_PROVIDER_ID = 2
@@ -35,15 +33,4 @@ OPP_GOALIE_COLUMNS = (
     "opp_goalie_record",
     "opp_goalie_shutouts",
     "opp_goalie_games_played",
-)
-
-# Prediction weights
-WEIGHTS = make_predictions_rust.Weights(
-    gpg=0.190,
-    five_gpg=0.060,
-    hgpg=0.600,
-    tgpg=0.110,
-    otga=0.040,
-    hppg_otshga=0.000,
-    is_home=0.000,
 )

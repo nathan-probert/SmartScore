@@ -26,7 +26,6 @@ Import bootstrap mirrors tests/unit/test_predict_picks.py.
 import copy
 import importlib.util
 import sys
-import types
 from pathlib import Path
 
 import numpy as np
@@ -36,18 +35,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[0:0] = [str(ROOT / "smartscore"), str(ROOT / "smartscore" / "scripts" / "backtrack")]
 
-# constants.py expects the compiled prediction wheel at import time (see
-# test_predict_picks.py's note); the run path here only reads constant strings.
-_rust_stub = types.ModuleType("make_predictions_rust")
-
-
-class _StubWeights:  # noqa: N801
-    def __init__(self, **_kwargs):
-        self.__dict__.update(_kwargs)
-
-
-_rust_stub.Weights = _StubWeights
-sys.modules.setdefault("make_predictions_rust", _rust_stub)
 
 _SPEC = importlib.util.spec_from_file_location(
     "run_daily_picks", ROOT / "smartscore" / "scripts" / "backtrack" / "run_daily_picks.py"
