@@ -233,3 +233,44 @@ def mock_dispatch():
     with patch("ml_picks_kick.urllib.request.urlopen") as mock_urlopen:
         mock_urlopen.return_value = _FakeResponse()
         yield mock_urlopen
+
+
+# ------------------------------------------------ cutover: both repos kicked
+
+
+def _post_by_repo(outcomes):
+    """_post_dispatch stand-in: (ok, status, body) per repo, recording calls."""
+    calls = []
+
+    def _post(payload, token, owner, repo):
+        calls.append(repo)
+        return outcomes[repo]
+
+    return calls, _post
+
+
+def test_kick_reaches_every_listed_repo(token_env, monkeypatch):
+    monkeypatch.setenv("GITHUB_REPO", "SmartScore, SmartScoreML")
+    calls, post = _post_by_repo({"SmartScore": (True, 204, ""), "SmartScoreML": (True, 204, "")})
+    monkeypatch.setattr(ml_picks_kick, "_post_dispatch", post)
+    result = relay_game_kick({"date": "2026-12-15"})
+    assert calls == ["SmartScore", "SmartScoreML"]
+    assert result["repos"] == ["SmartScore", "SmartScoreML"] and result["dispatched"] is True
+
+
+def test_kick_survives_one_repo_failing(token_env, monkeypatch, caplog):
+    monkeypatch.setenv("GITHUB_REPO", "SmartScore,SmartScoreML")
+    calls, post = _post_by_repo({"SmartScore": (True, 204, ""), "SmartScoreML": (False, 404, "Not Found")})
+    monkeypatch.setattr(ml_picks_kick, "_post_dispatch", post)
+    with caplog.at_level(logging.ERROR):
+        result = relay_game_kick({"date": "2026-12-15"})
+    assert result["repos"] == ["SmartScore"]
+    assert "SmartScoreML" in caplog.text
+
+
+def test_kick_fails_loudly_when_every_repo_fails(token_env, monkeypatch):
+    monkeypatch.setenv("GITHUB_REPO", "SmartScore,SmartScoreML")
+    _calls, post = _post_by_repo({"SmartScore": (False, 401, ""), "SmartScoreML": (False, 404, "")})
+    monkeypatch.setattr(ml_picks_kick, "_post_dispatch", post)
+    with pytest.raises(RuntimeError, match="repo=SmartScore,"):
+        relay_game_kick({"date": "2026-12-15"})

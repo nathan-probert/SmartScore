@@ -149,7 +149,11 @@ def relay_game_kick(event):
         raise MissingDispatchTokenError("GITHUB_DISPATCH_TOKEN env var is missing or empty")
 
     owner = os.environ.get("GITHUB_OWNER", DEFAULT_GITHUB_OWNER)
-    repo = os.environ.get("GITHUB_REPO", DEFAULT_GITHUB_REPO)
+    # One repo or a comma-separated list. During the SmartScoreML cutover the
+    # kick goes to both repos and each repo's ML_PICKS_ACTIVE variable decides
+    # which workflow acts on it, so switching (and switching back) is a
+    # settings change with no redeploy.
+    repos = [r.strip() for r in os.environ.get("GITHUB_REPO", DEFAULT_GITHUB_REPO).split(",") if r.strip()]
 
     # ML_KICK_DRY lets prod force smoke runs without touching payloads.
     dry = bool((event or {}).get("dry", False)) or os.environ.get("ML_KICK_DRY", "").lower() in {"1", "true"}
@@ -163,6 +167,31 @@ def relay_game_kick(event):
         },
     }
 
+    dispatched, errors = [], []
+    for repo in repos:
+        try:
+            _dispatch_one(dispatch_payload, token, owner, repo)
+            dispatched.append(repo)
+        except RuntimeError as exc:
+            errors.append(exc)
+    if not dispatched:
+        # Every target failed: fail loudly, as a single-repo kick always has.
+        raise errors[0]
+    if errors:
+        # At least one repo got the kick; the other failure is logged above
+        # (an inactive repo whose token access lapsed must not fail the state).
+        logger.error(f"ml-picks-game reached {dispatched} but not every repo: {[str(e) for e in errors]}")
+
+    return {
+        "statusCode": 200,
+        "dispatched": True,
+        "repos": dispatched,
+        "client_payload": dispatch_payload["client_payload"],
+    }
+
+
+def _dispatch_one(dispatch_payload, token, owner, repo):
+    """One repo's dispatch with the single transient retry; raises RuntimeError on failure."""
     ok, status, body = _post_dispatch(dispatch_payload, token, owner, repo)
     if not ok and status in TRANSIENT_STATUS_CODES:
         body_note = f" response_body={body}" if body else ""
@@ -187,4 +216,3 @@ def relay_game_kick(event):
         )
 
     logger.info(f"ml-picks-game dispatched to {owner}/{repo} payload={dispatch_payload['client_payload']}")
-    return {"statusCode": 200, "dispatched": True, "client_payload": dispatch_payload["client_payload"]}

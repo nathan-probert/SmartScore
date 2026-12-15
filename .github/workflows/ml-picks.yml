@@ -57,6 +57,13 @@ on:
   schedule:
     - cron: '30 9 * * *'
 
+# ACTIVE SWITCH (SmartScoreML cutover): SmartScoreML carries the same
+# workflow, and the two must never both run (they share the ledger and the
+# Picks rows). The kick reaches both repos; this copy acts on kicks and the
+# cron unless this repo's ML_PICKS_ACTIVE variable is 'false', and
+# SmartScoreML's only when its own is 'true'. Manual workflow_dispatch runs
+# are never gated.
+
 permissions:
   contents: read
 
@@ -90,6 +97,7 @@ jobs:
     if: >-
       always() &&
       github.event_name != 'schedule' &&
+      (github.event_name == 'workflow_dispatch' || vars.ML_PICKS_ACTIVE != 'false') &&
       (needs.nightly.result == 'skipped' || needs.nightly.result == 'success')
     # The picks pass is now narrow: one bounded gap-fill (a couple of NHL API
     # requests per missing completed day - rarely more than yesterday's slate)
@@ -334,7 +342,7 @@ jobs:
     # sitting in the queue ahead of kicked stat patches) now only applies on
     # a broken day, where the first kick pays ~3 min to publish and then
     # picks. docs/ml-ledger-runbook.md.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch'
+    if: github.event_name == 'workflow_dispatch' || vars.ML_PICKS_ACTIVE != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
