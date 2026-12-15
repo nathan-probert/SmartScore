@@ -94,7 +94,7 @@ Every live table has a `-prod` and a `-dev` copy, chosen by the `ENV` setting. T
 | `Schedule` | Today's games and teams | Pipeline (Teams step) | Website |
 | `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML picks job (today's rows) |
 | `Working-Players` / `-Teams` / `-Goalies` | Scratch copy of the day's data so later runs don't refetch it | Pipeline | Pipeline |
-| `Lineups-Actual` | One row per player per completed game: real forward line, D pair, PP unit and starting goalie (from NHL shift charts), plus the box score line (goals, assists, points, shots, PP goals, PIM; shots against, saves, goals against for goalies) | Pipeline (morning Backfill, last 3 days) | ML ledger job (copies into the training ledger) |
+| `Lineups-Actual` | One row per player per completed game: real forward line, D pair, PP unit and starting goalie (from NHL shift charts), plus the box score line (goals, assists, points, shots, PP goals, PIM; shots against, saves, goals against for goalies) | Pipeline (morning Backfill, last 3 days). Holds every game from 2021-22 on: past seasons were filled once by `smartscore/scripts/backfill_actual_lineups.py` from the season dumps | ML ledger job (copies into the training ledger) |
 | `ML-Daily-Features` (prod only) | Model-ready features for each player on the slate | ML features job | ML picks job |
 | `user_preferences` | Whether a signed-in user wants the email | Website (account page) | NotifyUsers, with Supabase Auth emails |
 
@@ -108,7 +108,7 @@ The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goa
 
 **Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. They're moving to `ml-artifacts/nhl/dumps/` (`ml/dump_store.py --push`), and stay in `data/dumps` here until the old ML code is removed.
 
-**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
+**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. Seasons from 2021-22 on were backfilled once with `smartscore/scripts/backfill_actual_lineups.py` (dumps first, the NHL only for gaps) and copied in with `ledger_job.py --since`, so training uses real lineups, never projected ones. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
 
 ## The ML switch and fallback
 
