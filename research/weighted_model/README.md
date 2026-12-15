@@ -34,3 +34,18 @@ ENV=prod uv run python find_weights_gpu.py                   # needs SUPABASE_UR
 
 The scripts ask whether to re-download the data on each run. `data/` is
 git-ignored.
+
+## The stats it used
+
+This is the explanation that used to sit in the main README.
+
+- **Goals per game (GPG):** the most telling stat for whether a player will score. It implicitly covers time on ice, shots per game, shooting percentage and so on.
+- **Goals per game in the last 5 games (5GPG):** captures hot and cold streaks.
+- **Historic goals per game (HGPG):** GPG over the last three seasons. Useful early in a season, when current GPG can be skewed.
+- **Team goals per game (TGPG):** useful when a player has been traded.
+- **Other team's goals against (OTGA):** the opponent's defensive strength, including its goalie. It varies by game, unlike the player's own GPG.
+- **Home or away (Home):** picks up home/road scoring patterns.
+- **Historic power play goals per game (HPPG):** over the last three seasons, since one season of PP goals is too few to trust. Combined with OTSHGA.
+- **Other team's shorthanded goals against per game (OTSHGA):** how many PP goals the opponent allows. It implicitly covers penalty minutes and penalty kill percentage.
+
+Left out because GPG already covers them: time on ice, shots per game, shooting percentage. Other team's penalty minutes is covered by OTSHGA.

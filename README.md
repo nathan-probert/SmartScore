@@ -1,249 +1,256 @@
 # SmartScore
 
-## About this Program
-You can find more information about this program on the [website](https://smartscore.nathanprobert.ca/help)!
+SmartScore picks the NHL players most likely to score each day, for the Tims Hockey Challenge. You can find more about it on the [website](https://smartscore.nathanprobert.ca/help).
 
-## Calculating the probability
-The current method for calculating the probability takes into account a variety of individual statistics:
- - Player's goals per game (GPG)
- - Player's goals per game in the last 5 games (5GPG)
- - Player's goals per game over the last 3 NHL seasons (HGPG)
- - Team's goals per game (TGPG)
- - Other team's goals against per game (OTGA)
- - Home or away (Home)
- - Player's power play goals per game over the last 3 NHL seasons (HPPG)
- - Other team's short handed goals per game (OTSHGA)
+**How it fits together.** AWS gathers each day's players and publishes them to Supabase. A GitHub Actions job in [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) then adds the ML score. The website ([SmartScore-UI](https://github.com/nathan-probert/SmartScore-UI), on Netlify) reads straight from Supabase. All training history lives as files in one Supabase Storage bucket, `ml-artifacts`, and new models are trained locally.
 
-## Data Sources
+- [System map](#system-map)
+- [A day in the system](#a-day-in-the-system)
+- [Supabase tables](#supabase-tables)
+- [Storage and training data](#storage-and-training-data)
+- [The ML switch and fallback](#the-ml-switch-and-fallback)
+- [Repos and where they run](#repos-and-where-they-run)
+- [Secrets and settings](#secrets-and-settings)
+- [Pipeline details](#pipeline-details)
+- [Running and deploying](#running-and-deploying)
 
-- Injuries: `https://www.rotowire.com/hockey/tables/injury-report.php?team=ALL&pos=ALL` (JSON, no auth)
-- Starting goalies: `https://www.rotowire.com/hockey/tables/projected-goalies.php?date=YYYY-MM-DD` (JSON, no auth, `Confirmed / Expected / Unknown`)
-- Goalie + skater stats: official NHL API `api-web.nhle.com` (`goalie-stats-leaders/current`, `player/{id}/landing`, `player/{id}/game-log/now`, `club-stats/{team}/now`, `gamecenter/{gameId}/boxscore` with `starter=true` for backfill). `club-stats/{team}/now` is **current season only** and returns no goalies until the team plays a regular-season game, so `opp_goalie_*` stats are legitimately null in preseason — a goalie with no games this season has no current-season stats, and prior-season numbers are deliberately not backfilled
-- Recorded per skater as `opp_goalie_*` fields (name, team, status, GAA, save %, record) via `handle_get_goalies` between `GetInjuries` and `GetTims`
-- DB: migrations in `supabase/migrations/*.sql` are applied automatically by CI before the Lambda deploy. Each file is scoped with an `__ENV__` table-name placeholder that CI substitutes — PRs with the `deploy` label apply to the `dev` tables, merges to `main` apply to the `prod` tables. psql keeps no migration history, so every file is re-applied on each run and must be idempotent.
-- The long-run per-player history lives in `Player-Snapshots-{ENV}`, written by `smartscore/player_archive.py`. It replaced MongoDB and the Cloudflare `smartscore-api` worker that fronted it (#113); see [Using these for model training](#using-these-for-model-training).
+## System map
 
-> If RotoWire tables endpoints ever change/break (undocumented, embedded via `loadTableRW` in `starting-goalies.php` / `injury-report.php`), use [DailyFaceoff](https://www.dailyfaceoff.com/starting-goalies/) as fallback for both starting goalies (`Confirmed / Likely` + timestamp + source, server-rendered HTML, scrapable with BeautifulSoup) and injuries ([line combos / injury list](https://www.dailyfaceoff.com/teams/)). Note RotoWire team codes differ from NHL API (`MON` vs `MTL`, `LAS` vs `VGK`) so keep the map in sync. Its `/_next/data/.../line-combinations.json` endpoint referenced in older notes now returns 404.
+```mermaid
+flowchart LR
+  subgraph SRC[Outside sources]
+    NHL[NHL API<br/>rosters, stats, results]
+    RW[RotoWire<br/>injuries, goalies, lines]
+    TIMS[Tims helper site<br/>the 3 pick groups]
+  end
 
-## Starting lineups
+  subgraph AWS[AWS - this repo]
+    EB[EventBridge timers<br/>5 pipeline runs + 1 email run]
+    PIPE["PlayerProcessingPipeline<br/>1 Backfill yesterday*<br/>2 Teams, players, schedule<br/>3 Injuries, goalies, lineups<br/>4 Tims groups<br/>5 Save snapshots<br/>6 Update history*<br/>7 Publish today's list<br/>8 Kick the ML job<br/>(* first run of the day)"]
+    NOTIFY[NotifyUsers<br/>10:45 AM ET]
+  end
 
-`smartscore/nhl_lineups.py` retrieves line combinations from two sources, and
-`handle_get_lineups` merges them into the player list. Both sources are parsed
-deterministically — no LLM extraction.
+  subgraph SB[Supabase]
+    PG[("Postgres tables<br/>Picks, Historic-Picks, Metrics,<br/>Schedule, Player-Snapshots,<br/>Working-*, Lineups-Actual,<br/>ML-Daily-Features, user_preferences")]
+    ST[("Storage: ml-artifacts<br/>ml/ledger/ training history<br/>predict/ml/ trained models<br/>nhl/dumps/ raw NHL dumps")]
+  end
 
-- **Forward lines, defence pairs, goalies, scratches, injuries:** the NHL.com daily
-  projections article (`https://www.nhl.com/news/nhl-lineup-projections-2026-27-season`).
-  The lineups ship inside a JSON-LD `NewsArticle` block, so this reads the
-  `articleBody` JSON field rather than scraping HTML. Units are identified by group
-  size and labelled positionally: `F1`-`F4` (trios), `D1`-`D3` (pairs), `G1`/`G2`.
-  `articleBody` is one flat markdown blob where each game header is appended to the
-  end of the preceding paragraph, so it must be segmented by regex match position —
-  splitting on newlines silently corrupts the result.
-- **Power play units, goalie designation, injuries:** the lineup section of
-  `https://www.rotowire.com/hockey/nhl-lineups.php` (BeautifulSoup over the stable
-  `lineup__*` class names). RotoWire does not publish forward lines publicly, so this
-  is complementary to the NHL.com article, which omits PP units.
+  subgraph GHA[GitHub Actions]
+    ML["SmartScoreML: ml-picks<br/>nightly 4:30 AM ET<br/>picks on every kick"]
+    FB["SmartScore: ml-picks<br/>fallback until cutover"]
+  end
 
-### Persisted fields
+  WEB[Website on Netlify<br/>SmartScore-UI]
+  MAIL[Brevo email<br/>to opted-in users]
+  DEV[Your computer<br/>train_export.py]
 
-`handle_get_lineups` writes four columns, added by
-`supabase/migrations/20261001_add_lineup_columns.sql`:
-
-| Field | Meaning |
-|---|---|
-| `lineup_unit` | Forward line only (`F1`-`F4`) |
-| `lineup_position_group` | `F` / `D` / `G`, whichever unit the player sits in |
-| `pp_unit` | `POWER PLAY #1` / `POWER PLAY #2`, or null |
-| `lineup_status` | `PROJECTED` when a forward line matched, else `UNKNOWN` |
-
-A forward can carry both `lineup_unit` and `pp_unit` (typically ~117 players per slate).
-`lineup_status` is deliberately `UNKNOWN` rather than absent on a miss, so an empty or
-failed fetch is distinguishable from a genuine non-match.
-
-Defence pairings and goalie designations are parsed and available on the source payload
-but not stored per skater, since the picks table is skater-scoped.
-
-### Using these for model training
-
-Training reads the Supabase **`Player-Snapshots-{ENV}`** archive, written by the
-`SaveToDb` step (`handle_save_players` → `save_player_snapshots` in
-`smartscore/player_archive.py`). That table replaced MongoDB (#113) and the
-Cloudflare `smartscore-api` worker that fronted it. The other two Supabase tables
-are downstream reporting, not the training set: `Picks-{ENV}` is the current day's
-full ranked roster (wiped and rewritten on every `PublishToDb`), and
-`Historic-Picks-{ENV}` is a ~7-day visual of who we've been picking (only 3 picks
-per date). The site's own pipeline no longer writes today's historic picks; the
-ML pass owns the historic write and records its top-3 against `stat`.
-
-Table shape, added by
-`supabase/migrations/20261002_add_player_snapshots_table.sql`:
-
-| Field | Meaning |
-|---|---|
-| `date`, `player_id` | Composite **primary key**. `player_id` is the NHL id; it is deliberately *not* the positional `id` the Picks writers assign (`player["id"] = i + 1`), which is a per-request ordinal |
-| `scored` | Nullable `INTEGER`: null = game not graded yet, `0` = no goal, `1` = goal. This is the training label, and the same triple as `Historic-Picks."Scored"` |
-| the four `lineup_*` / `pp_unit` columns | As above, from `20261001_add_lineup_columns.sql` |
-| `home`/`hppg`/`otshga` | Dropped by `save_to_db` and `update_historical_data` because the frontend does not show them, but they are training features (`FEATURES` in `scripts/shared.py`) — Mongo kept them, so this table keeps them |
-
-The primary key is the point of the port. The old Mongo write used `insertMany`
-with no unique constraint, so re-uploading a date appended a second full copy of
-the roster. Here every write is an upsert on `(date, player_id)`, so re-running
-the pipeline for a date refreshes that date's rows in place and
-`get_players_for_date` returns exactly one row per player.
-
-⚠️ **Archive freshness depends on the schedule.** Five EventBridge rules drive the
-pipeline: an 08:00 UTC deterministic `first_run` (04:00 EDT / 03:00 EST), a
-mid-morning `normal_run` at 14:30 UTC (10:30 EDT / 09:30 EST), a confirmation
-`normal_run` at 15:15 UTC (11:15 EDT / 10:15 EST), and later refreshes at 17:00
-UTC (13:00 EDT / 12:00 EST) and 20:00 UTC (16:00 EDT / 15:00 EST). The `first_run`
-and every `normal_run` re-fetch injuries, goalies and lineups, then archive to
-`Player-Snapshots` and publish to `Picks-{ENV}`; a sixth rule sends email at
-15:45 UTC, after the morning refreshes. The later refreshes correct the
-archive/site but are not used for the email.
-
-```
-first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb
-normal_run -> LoadWorkingSet -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> PublishToDb   # skips UpdateHistory
-last_run   -> LoadWorkingSet -> PublishToDb               # every game has started; tims cleared, no enrichment reads
+  NHL --> PIPE
+  RW --> PIPE
+  TIMS --> PIPE
+  EB -->|starts| PIPE
+  EB -->|starts| NOTIFY
+  PIPE -->|writes| PG
+  PIPE -->|"kick (repository_dispatch to both repos)"| ML
+  PIPE -.->|kick| FB
+  ML <-->|"reads snapshots, writes ML score + features"| PG
+  ML <-->|"ledger + model"| ST
+  PG -->|reads| WEB
+  PG -->|"picks + opt-ins"| NOTIFY
+  NOTIFY -->|sends| MAIL
+  DEV -->|"uploads model"| ST
+  ST -->|"pulls ledger"| DEV
 ```
 
-`EnsureFirstRunStatus` restores the `status` the `GetPlayers` sub-machine does not
-carry, so `CheckSaveHistory` can tell the three branches apart. `SaveToDb` upserts
-on `(date, player_id)`, so the mid-morning run refreshes the same archive rows in
-place with the projections that were not available at 03:00 ET. A re-run for the
-same date is idempotent; `PublishToDb` rewrites the day's `Picks` rows (delete
-scoped to that date) and `write_historic_db` is a no-op once the date exists. A
-failed lineup/injury/goalie fetch keeps the previous values in both `Picks` and
-`Player-Snapshots` instead of overwriting them with UNKNOWN/HEALTHY/nulls.
+The pipeline runs five times a day, and every run ends by kicking the ML job, so the ML score is refreshed after each update. The dotted line is the old ML job in this repo, which only runs if [the switch](#the-ml-switch-and-fallback) says so.
 
-`last_run` goes straight to `PublishToDb` after `LoadWorkingSet`, skipping the
-enrichment chain: every game has started by then, the picks API is locked, and a
-`GetTims` read can only fail (the 30s Lambda timeout hits before its locked-picks
-fallback can run), so the publish clears the tims groups (all 0) itself -- the
-frontend renders that as its "All games have started today" state. Skipping
-GetGoalies is safe for the published `Picks` rows: `save_to_db` carries the
-prior `opp_goalie_*` values forward when the payload has no goalie data.
+## A day in the system
 
-Two more caveats that came out of the port:
+Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an hour later on the clock in summer.
 
-- **`save_player_snapshots` deliberately omits `scored`.** PostgREST's
-  merge-duplicates resolution builds `DO UPDATE SET` from the union of keys in the
-  batch, so including it would reset the column to null on every re-upload and
-  throw away the result of `backfill_scored`. A brand-new row starts null and
-  `backfill_scored` fills it in once the game is final.
-- **The postponed-game delete matches `team_name`, not the abbreviation.**
-  `team_abbr` is stripped from the pipeline payload
-  (`TEAM_MERGE_EXCLUDED_FIELDS`), so the retired worker's `DELETE /game` — which
-  filtered on `team_abbr` — never matched anything and postponed players sat in
-  the archive ungraded forever. The NHL score feed reports only abbreviations, so
-  `backfill_dates` translates them through that date's schedule
-  (`resolve_team_names`) before deleting.
+| Time (ET) | What happens |
+|---|---|
+| 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's real lineups and starting goalies, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
+| 4:30 AM | **Nightly ML job.** Adds yesterday to the ledger, copies in the real lineups, and builds today's ML-Daily-Features. |
+| 9:30 AM | **Projections refresh.** Picks up the NHL.com and RotoWire morning lineups and goalies, republishes, kicks ML. |
+| 10:30 AM | **Confirmation refresh.** Catches starters named after the morning skate, kicks ML. |
+| 10:45 AM | **Email.** NotifyUsers sends today's picks to everyone who opted in. |
+| 12:00 PM | **Lineup refresh.** For late NHL.com updates. Website only; the email is already out. |
+| 3:00 PM | **Evening refresh.** Last update before games start. |
+| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model, writes the ML score into Picks and today's top 3 into Historic-Picks. It builds features itself if the nightly job hasn't yet. |
+| All day | **Website.** Reads Picks, Historic-Picks, Metrics and Schedule straight from Supabase. There's no API server in between. |
 
-Other constraints worth knowing:
+## Supabase tables
 
-- **The weighted-average (Rust) predictor no longer runs in the pipeline.** It was
-  removed from the state machine in Dec 2026; `stat` comes only from the ML pass,
-  and `choose_picks` skips rows with no `stat`. New `Picks` rows leave `legacy_stat`
-  null. The crate and its weight-search tools live, self-contained and undeployed,
-  in [`research/weighted_model/`](research/weighted_model/README.md).
-- **`lineup_status` distinguishes outcomes.** `PROJECTED` vs `UNKNOWN` lets a training
-  job separate a real negative (not on a forward line) from a failed/empty fetch.
-  Filter on `PROJECTED` rather than treating null as "not a top-9 forward".
-- **Access is service-role only.** `Player-Snapshots` has RLS enabled with no
-  policies, and `player_archive.py` uses `SUPABASE_ADMIN_CLIENT`. The anon key the
-  frontend holds reads nothing from it. The `Picks`/`Historic-Picks` tables predate
-  this and still have no RLS at all.
+Every live table has a `-prod` and a `-dev` copy, chosen by the `ENV` setting. The migrations that create them are in [`supabase/migrations`](supabase/migrations) and run on each deploy (see [Database migrations](#database-migrations)).
 
-### Notes
+| Table | What it holds | Written by | Read by |
+|---|---|---|---|
+| `Picks` | Today's players with their Tims group and ML score (`stat`). `legacy_stat` is from the retired weighted model and is no longer filled. | Pipeline (Publish step); ML picks job fills `stat` | Website, email, ML job |
+| `Historic-Picks` | The top 3 picks for each of the last ~8 days, and whether they scored | ML picks job (today's top 3); pipeline first run grades past days | Website |
+| `Metrics` | Pick accuracy, overall and per season | Pipeline (first run) | Website |
+| `Schedule` | Today's games and teams | Pipeline (Teams step) | Website |
+| `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML jobs (today's rows, nightly ledger update) |
+| `Working-Players` / `-Teams` / `-Goalies` | Scratch copy of the day's data so later runs don't refetch it | Pipeline | Pipeline |
+| `Lineups-Actual` | Real post-game forward lines, D pairs, PP units and the starting goalie, from NHL shift charts | Pipeline (morning Backfill, last 3 days) | ML nightly job (copies into the ledger) |
+| `ML-Daily-Features` (prod only) | Model-ready features for each player on the slate | ML nightly job | ML picks job |
+| `user_preferences` | Whether a signed-in user wants the email | Website (account page) | NotifyUsers, with Supabase Auth emails |
 
-- `_log_structure` logs how many teams matched the expected 4F/6D/2G shape on every
-  fetch and warns per-team on deviations, so a partial parse is visible instead of silent.
-  Expect occasional "0 goalies" warnings: the article genuinely omits goalies for some teams.
-- `merge_lineup_data` logs the match rate and warns below full coverage. It also warns
-  when the article lists one player on two lines at once (seen live with Elias Pettersson
-  on both F1 and F2) — the name-keyed lookup can only keep one, so this says so rather
-  than looking like a clean parse.
-- **The article double-encodes some characters.** `Ryan O’Reilly` arrives as UTF-8 bytes
-  read back as latin-1, which transliterates to `OaReilly` and can never match. `_repair_mojibake`
-  undoes this before transliteration; keep it ahead of `unidecode` in any name handling.
-- These are **projected** lineups, published in the morning; they are not confirmed.
-  `opp_goalie_*` continues to come from the RotoWire goalies table, which carries
-  `Confirmed / Expected`.
-- Joins use `normalize_player_name` (folds hyphens, apostrophes, accents and mojibake)
-  because the existing joins match on name, not id.
-- Neither source publishes an archive; only the current slate is available.
+The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goalie-Snapshots-backtrack`, raw markers) were dropped in Nov 2026. That history now lives only in the Storage ledger. MongoDB and `smartscore-api` are retired.
 
+## Storage and training data
 
+**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots, team stats, goalie snapshots, raw game markers and starting goalies back to 2013. The nightly job pulls the current season's file, adds yesterday's results and real lineups, and pushes it back. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
 
-## Running this Program
+**Models.** Training never runs in the cloud. Run `ml/train_export.py --upload` locally in SmartScoreML. It trains on the ledger and uploads `artifact_<date>_<seed>.joblib` to `ml-artifacts/predict/ml/`. Each picks run loads the newest file there and warns if it's more than 7 days old.
 
-First install all necessary packages:<br/>
-```make local-setup```<br/>
+**Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. They're moving to `ml-artifacts/nhl/dumps/` (`ml/dump_store.py --push`), and stay in `data/dumps` here until the old ML code is removed.
 
-Deploy to AWS:
-*   **On Linux/macOS:**
-    ```bash
-    bash build_scripts/deploy.sh
-    ```
-    Or make it executable (`chmod +x build_scripts/deploy.sh`) and run:
-    ```bash
-    ./build_scripts/deploy.sh
-    ```
-*   **On Windows (using Git Bash or similar):**
-    ```bash
-    sh build_scripts/deploy.sh
-    ```
-*If you are on windows, ensure Docker is running with the image: "public.ecr.aws/amazonlinux/amazonlinux:2".*
-<br/><br/>
+**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ML job copies them into the ledger for training. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
 
-## GitHub CD Configuration
+## The ML switch and fallback
 
-The deployment pipeline expects the following GitHub repository secrets to be configured:
+Each kick goes to **both** repos (`GITHUB_REPO: "SmartScore,SmartScoreML"` on the `MLPicksKick` Lambda). A repo variable, `ML_PICKS_ACTIVE`, decides which one acts:
 
-- `AWS_ACCESS_KEY_ID`: AWS IAM access key ID used by CI/CD for authenticated AWS API calls.
-- `AWS_ACCOUNT_ID`: Target AWS account ID used for deployment targeting and resource naming.
-- `AWS_SECRET_ACCESS_KEY`: AWS IAM secret key paired with the access key for CI/CD authentication.
-- `BREVO_FROM_EMAIL`: Sender address used for outbound SmartScore notification emails.
-- `BREVO_SMTP_KEY`: Brevo SMTP API key/password used to authenticate with the SMTP relay.
-- `BREVO_SMTP_LOGIN`: Brevo SMTP login/username used with the SMTP key.
-- `FEATURE_SEND_EMAILS`: Feature flag that enables or disables sending emails at runtime.
-- `SUPABASE_API_KEY`: Supabase anon/public API key used by the default client.
-- `SUPABASE_DB_URL`: Postgres connection string for the Supabase project, used by CI to apply `supabase/migrations/*.sql`.
-- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service-role key used for privileged server-side operations.
-- `SUPABASE_URL`: Base URL for the Supabase project used by application clients.
+| Repo | Its ML job runs when | To switch to SmartScoreML |
+|---|---|---|
+| SmartScoreML | the variable is `true` | set it to `true` |
+| SmartScore | the variable is anything but `false` | set it to `false` |
 
-## Feature Flags
+To fall back, flip both back. A manual "Run workflow" always runs, whatever the variable says. Once SmartScoreML is confirmed working, this repo's `ml/`, `.github/workflows/ml-picks.yml` and `data/dumps` get deleted. See section 12 of [`docs/ml-picks-runbook.md`](docs/ml-picks-runbook.md).
 
-Feature flags are stored as environment variables and read at runtime.
+## Repos and where they run
 
-- `FEATURE_SEND_EMAILS`: Controls whether SmartScore sends user notification emails.
-    - `true`, `1`, `yes`, `on` => enabled
-    - `false`, `0`, `no`, `off` (or unset if changed in code defaults) => disabled
+| Repo | Runs on | What it does |
+|---|---|---|
+| SmartScore (this repo) | AWS Lambdas, Step Functions and EventBridge, deployed by GitHub Actions | The daily pipeline, emails, the ML kick and database migrations. Also keeps the Rust weighted model and its GPU weight search in [`research/weighted_model/`](research/weighted_model/README.md), not run in prod, plus the old ML copy until cutover. |
+| [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) | GitHub Actions | All live ML: `ml-picks.yml` (nightly + picks), ledger tools, the training script, tests. |
+| [SmartScore-UI](https://github.com/nathan-probert/SmartScore-UI) | Netlify (Next.js) | The website and account page. Talks to Supabase directly. |
+| [smartscore-info-client](https://github.com/nathan-probert/smartscore-info-client) | Python package | NHL API client used by this repo. |
+| smartscore-api | Archived | Old Cloudflare Worker + MongoDB, replaced by Supabase. |
 
-Example:
+## Secrets and settings
+
+**This repo (deploys to AWS).** The deploy workflow expects these repository secrets:
+
+| Secret | What it is |
+|---|---|
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ACCOUNT_ID` | Lets the deploy workflow update AWS |
+| `SUPABASE_URL` | The Supabase project URL |
+| `SUPABASE_API_KEY` | The publishable (anon) key |
+| `SUPABASE_SERVICE_ROLE_KEY` | The secret (service role) key, for server-side writes |
+| `SUPABASE_DB_URL` | Postgres connection string, used to apply the migrations |
+| `MLPICKS_DISPATCH_TOKEN` | GitHub token the ML kick uses. It must be able to dispatch to both SmartScore and SmartScoreML. |
+| `BREVO_SMTP_LOGIN`, `BREVO_SMTP_KEY`, `BREVO_FROM_EMAIL` | Sending the email through Brevo |
+| `FEATURE_SEND_EMAILS` | Turns sending emails on or off (see [Feature flags](#feature-flags)) |
+| `POSTHOG_FEATURE_FLAG_KEY`, `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID` | PostHog feature flags |
+
+The three `SUPABASE_*` keys are passed into every Lambda.
+
+**ML repos** (both during cutover): `SUPABASE_URL`, `SUPABASE_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, optional `ML_STORAGE_BUCKET` (defaults to `ml-artifacts`), and the repo variable `ML_PICKS_ACTIVE`.
+
+**Netlify:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_API_KEY` (publishable key only), `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`. Never put the service role key in the website.
+
+### Feature flags
+
+Feature flags are environment variables read at runtime.
+
+- `FEATURE_SEND_EMAILS` controls whether SmartScore sends user notification emails.
+  - `true`, `1`, `yes`, `on` => enabled
+  - `false`, `0`, `no`, `off` (or unset if changed in code defaults) => disabled
 
 ```bash
 FEATURE_SEND_EMAILS=false
 ```
 
-*Note: This program is intended for informational purposes only and does not facilitate actual betting. Users should exercise their own judgment and discretion when using the provided suggestions for betting purposes.*
+## Pipeline details
 
-<br/>
+### Run types
 
-# ALL CONSIDERED STATISTICS  
+The `first_run` at 3:00 AM ET and every later `normal_run` re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. Later refreshes correct the archive and site but aren't used for the email.
 
-- **Goals Per Game (GPG)**: The most telling stat when determining if a player will score a goal. It implicitly considers factors like time on ice, shots per game, shot-to-goal ratio, etc.  
-- **Goals Per Game in Last 5 Games (5GPG)**: Captures hot streaks (and cold streaks).  
-- **Historic Goals Per Game (HGPG)**: A player's GPG over the last three seasons. Especially useful at the beginning of a new season when current GPG may be skewed.  
-- **Team's Goals Per Game (TGPG)**: Useful if a player is traded to a new team.  
-- **Other Team's Goals Against (OTGA)**: Captures the opposing team's defensive strength, factoring in defense quality, goalie performance, etc. This is independent of a player's GPG, which reflects their scoring average, whereas OTGA varies with each game.  
-- **Home or Away**: Helps identify patterns in a player's goal-scoring performance based on location.  
-- **Historic Power Play Goals (HPPG)**: A player's power play goals over the last three seasons (since these are relatively rare, one season alone might be misleading). Can be combined with **Other Team's Shorthanded Goals Against Per Game** for a more comprehensive stat.  
-- **Other Team's Shorthanded Goals Against Per Game (OTSHGA)**: Measures how many shorthanded goals a team allows per game. Can be combined with **HPPG** for a more meaningful composite stat. Also implicitly considers other team's penalty minutes, penalty kill percentage, etc.  
+```
+first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb -> KickMLPicks
+normal_run -> LoadWorkingSet -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> PublishToDb -> KickMLPicks   # skips UpdateHistory
+last_run   -> LoadWorkingSet -> PublishToDb -> KickMLPicks   # every game has started; tims cleared, no enrichment reads
+```
 
-### Stats Already Covered by Others:  
-- **Time on Ice** → Covered by GPG.  
-- **Shots Per Game** → Covered by GPG.  
-- **Shot Percentage** → Covered by GPG.  
-- **Other Team's Penalty Minutes** → Covered by OTSHGA.
+`EnsureFirstRunStatus` restores the `status` the `GetPlayers` sub-machine does not carry, so `CheckSaveHistory` can tell the three branches apart. `SaveToDb` upserts on `(date, player_id)`, so later runs refresh the same archive rows in place. A re-run for the same date is idempotent: `PublishToDb` rewrites the day's `Picks` rows (delete scoped to that date), and the history write is a no-op once the date exists. A failed lineup, injury or goalie fetch keeps the previous values in both `Picks` and `Player-Snapshots` instead of overwriting them with UNKNOWN/HEALTHY/nulls.
 
+`last_run` goes straight to `PublishToDb` after `LoadWorkingSet`, skipping enrichment. Every game has started by then, the picks API is locked, and a `GetTims` read can only fail (the 30s Lambda timeout hits before its locked-picks fallback can run). So the publish clears the tims groups (all 0) itself, and the website shows its "All games have started today" state. Skipping GetGoalies is safe for the published `Picks` rows, because `save_to_db` carries the prior `opp_goalie_*` values forward when the payload has no goalie data.
+
+### Data sources
+
+- Injuries: `https://www.rotowire.com/hockey/tables/injury-report.php?team=ALL&pos=ALL` (JSON, no auth)
+- Starting goalies: `https://www.rotowire.com/hockey/tables/projected-goalies.php?date=YYYY-MM-DD` (JSON, no auth, `Confirmed / Expected / Unknown`)
+- Goalie + skater stats: official NHL API `api-web.nhle.com` (`goalie-stats-leaders/current`, `player/{id}/landing`, `player/{id}/game-log/now`, `club-stats/{team}/now`, `gamecenter/{gameId}/boxscore` with `starter=true` for backfill). `club-stats/{team}/now` is **current season only** and returns no goalies until the team plays a regular-season game, so `opp_goalie_*` stats are legitimately null in preseason. A goalie with no games this season has no current-season stats, and prior-season numbers are deliberately not backfilled.
+- Opposing goalie: recorded per skater as `opp_goalie_*` fields (name, team, status, GAA, save %, record) by `handle_get_goalies`, between `GetInjuries` and `GetTims`.
+- Actual lineups: NHL shift charts and box scores, read by `smartscore/actual_lineups.py` during the morning Backfill.
+- Tims groups: `api.hockeychallengehelper.com`.
+
+> If the RotoWire tables endpoints ever change or break (undocumented, embedded via `loadTableRW` in `starting-goalies.php` / `injury-report.php`), use [DailyFaceoff](https://www.dailyfaceoff.com/starting-goalies/) as the fallback for both starting goalies (`Confirmed / Likely` + timestamp + source, server-rendered HTML, scrapable with BeautifulSoup) and injuries ([line combos / injury list](https://www.dailyfaceoff.com/teams/)). RotoWire team codes differ from the NHL API (`MON` vs `MTL`, `LAS` vs `VGK`), so keep the map in sync. Its `/_next/data/.../line-combinations.json` endpoint referenced in older notes now returns 404.
+
+### Projected lineups
+
+`smartscore/nhl_lineups.py` retrieves line combinations from two sources, and `handle_get_lineups` merges them into the player list. Both sources are parsed deterministically, with no LLM extraction.
+
+- **Forward lines, defence pairs, goalies, scratches, injuries:** the NHL.com daily projections article (`https://www.nhl.com/news/nhl-lineup-projections-2026-27-season`). The lineups ship inside a JSON-LD `NewsArticle` block, so this reads the `articleBody` JSON field rather than scraping HTML. Units are identified by group size and labelled positionally: `F1`-`F4` (trios), `D1`-`D3` (pairs), `G1`/`G2`. `articleBody` is one flat markdown blob where each game header is appended to the end of the preceding paragraph, so it must be segmented by regex match position. Splitting on newlines silently corrupts the result.
+- **Power play units, goalie designation, injuries:** the lineup section of `https://www.rotowire.com/hockey/nhl-lineups.php` (BeautifulSoup over the stable `lineup__*` class names). RotoWire does not publish forward lines publicly, so this complements the NHL.com article, which omits PP units.
+
+`handle_get_lineups` writes four columns on `Picks` and `Player-Snapshots`:
+
+| Field | Meaning |
+|---|---|
+| `lineup_unit` | Projected forward line (`F1`-`F4`) or defence pair (`D1`-`D3`) |
+| `lineup_position_group` | `F` / `D` / `G`, whichever unit the player sits in |
+| `pp_unit` | `POWER PLAY #1` / `POWER PLAY #2`, or null |
+| `lineup_status` | `PROJECTED` when a unit matched, else `UNKNOWN` |
+
+`lineup_status` is deliberately `UNKNOWN` rather than absent on a miss, so an empty or failed fetch is distinguishable from a genuine non-match. Filter on `PROJECTED` rather than treating null as "not in the lineup". Goalie designations stay off skater rows; the projected opposing starter is on `opp_goalie_*`.
+
+Notes on the parsers:
+
+- `_log_structure` logs how many teams matched the expected 4F/6D/2G shape on every fetch and warns per team on deviations, so a partial parse is visible instead of silent. Expect occasional "0 goalies" warnings: the article genuinely omits goalies for some teams.
+- `merge_lineup_data` logs the match rate and warns below full coverage. It also warns when the article lists one player on two lines at once (seen live with Elias Pettersson on both F1 and F2). The name-keyed lookup can only keep one, so this says so rather than looking like a clean parse.
+- **The article double-encodes some characters.** `Ryan O’Reilly` arrives as UTF-8 bytes read back as latin-1, which transliterates to `OaReilly` and can never match. `_repair_mojibake` undoes this before transliteration; keep it ahead of `unidecode` in any name handling.
+- These are **projected** lineups, published in the morning and not confirmed. `opp_goalie_*` continues to come from the RotoWire goalies table, which carries `Confirmed / Expected`.
+- Joins use `normalize_player_name` (folds hyphens, apostrophes, accents and mojibake) because the existing joins match on name, not id.
+- Neither source publishes an archive; only the current slate is available. That's why actual lineups are rebuilt from shift charts instead.
+
+### The Player-Snapshots archive
+
+`Player-Snapshots` is the per-player daily record, written by the `SaveToDb` step (`handle_save_players` → `save_player_snapshots` in `smartscore/player_archive.py`). It replaced MongoDB and the `smartscore-api` worker. The nightly ML job copies graded days from it into the Storage ledger, which is what training actually reads.
+
+| Field | Meaning |
+|---|---|
+| `date`, `player_id` | Composite **primary key**. `player_id` is the NHL id, deliberately *not* the positional `id` the Picks writers assign (`player["id"] = i + 1`), which is a per-request ordinal. |
+| `scored` | Nullable `INTEGER`: null = game not graded yet, `0` = no goal, `1` = goal. This is the training label, and the same triple as `Historic-Picks."Scored"`. |
+| `lineup_*`, `pp_unit` | As above |
+| `home`, `hppg`, `otshga` | Dropped from `Picks` because the website does not show them, but they are training features, so this table keeps them. |
+
+Every write is an upsert on `(date, player_id)`, so re-running the pipeline for a date refreshes that date's rows in place and `get_players_for_date` returns exactly one row per player. Some caveats:
+
+- **`save_player_snapshots` deliberately omits `scored`.** PostgREST's merge-duplicates resolution builds `DO UPDATE SET` from the union of keys in the batch, so including it would reset the column to null on every re-upload and throw away the result of `backfill_scored`. A new row starts null, and `backfill_scored` fills it in once the game is final.
+- **The postponed-game delete matches `team_name`, not the abbreviation.** `team_abbr` is stripped from the pipeline payload (`TEAM_MERGE_EXCLUDED_FIELDS`), and the NHL score feed reports only abbreviations, so `backfill_dates` translates them through that date's schedule (`resolve_team_names`) before deleting.
+- **Access is service-role only.** `Player-Snapshots` and `Lineups-Actual` have RLS enabled with no policies, and are written with `SUPABASE_ADMIN_CLIENT`. The publishable key the website holds reads nothing from them. The `Picks` and `Historic-Picks` tables predate this and still have no RLS.
+- **The weighted-average (Rust) predictor no longer runs.** It was removed from the state machine in Dec 2026. `stat` comes only from the ML job, `choose_picks` skips rows with no `stat`, and new `Picks` rows leave `legacy_stat` null. The crate, its weight search, and the list of stats it used live in [`research/weighted_model/`](research/weighted_model/README.md).
+
+## Running and deploying
+
+Install everything:
+
+```bash
+make local-setup
+```
+
+Deploy to AWS (normally done by CI on merge to `main`):
+
+- **Linux/macOS:** `bash build_scripts/deploy.sh` (or `chmod +x build_scripts/deploy.sh` and run `./build_scripts/deploy.sh`)
+- **Windows (Git Bash or similar):** `sh build_scripts/deploy.sh`. Make sure Docker is running with the image `public.ecr.aws/amazonlinux/amazonlinux:2`.
+
+### Database migrations
+
+Migrations in `supabase/migrations/*.sql` are applied automatically by CI before the Lambda deploy. Each file uses an `__ENV__` table-name placeholder that CI substitutes: PRs with the `deploy` label apply to the `dev` tables, and merges to `main` apply to the `prod` tables. psql keeps no migration history, so every file is re-applied on each run and must be idempotent.
+
+---
+
+*This program is intended for informational purposes only and does not facilitate actual betting. Users should use their own judgment when acting on its suggestions.*
