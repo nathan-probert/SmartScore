@@ -25,7 +25,7 @@ flowchart LR
   end
 
   subgraph AWS[AWS - this repo]
-    EB[EventBridge timers<br/>5 pipeline runs + 1 email run]
+    EB[EventBridge timers<br/>3 AM + 10:30 AM runs, 10:45 email,<br/>plus a run after each game start]
     PIPE["PlayerProcessingPipeline<br/>1 Backfill yesterday*<br/>2 Teams, players, schedule<br/>3 Injuries, goalies, lineups<br/>4 Tims groups<br/>5 Save snapshots<br/>6 Update history*<br/>7 Publish today's list<br/>8 Kick the ML job<br/>(* first run of the day)"]
     NOTIFY[NotifyUsers<br/>10:45 AM ET]
   end
@@ -61,7 +61,7 @@ flowchart LR
   ST -->|"pulls ledger"| DEV
 ```
 
-The pipeline runs five times a day, and every run ends by kicking the ML job, so the ML score is refreshed after each update. The dotted line is the old ML job in this repo, which only runs if [the switch](#the-ml-switch-and-fallback) says so.
+The pipeline runs at 3 AM and 10:30 AM ET, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update. The dotted line is the old ML job in this repo, which only runs if [the switch](#the-ml-switch-and-fallback) says so.
 
 ## A day in the system
 
@@ -71,11 +71,9 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 |---|---|
 | 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's real lineups and starting goalies, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
 | 4:30 AM | **Nightly ML job.** Adds yesterday to the ledger, copies in the real lineups, and builds today's ML-Daily-Features. |
-| 9:30 AM | **Projections refresh.** Picks up the NHL.com and RotoWire morning lineups and goalies, republishes, kicks ML. |
-| 10:30 AM | **Confirmation refresh.** Catches starters named after the morning skate, kicks ML. |
+| 10:30 AM | **Daytime refresh.** Picks up the NHL.com and RotoWire morning lineups, injuries and starters named after the morning skate, republishes, kicks ML. This is the only daytime run. |
 | 10:45 AM | **Email.** NotifyUsers sends today's picks to everyone who opted in. |
-| 12:00 PM | **Lineup refresh.** For late NHL.com updates. Website only; the email is already out. |
-| 3:00 PM | **Evening refresh.** Last update before games start. |
+| 5 min after each game start | **Game-start run.** Refreshes the Tims groups as games lock (the last one clears them), kicks ML. These rules are created each morning by the first run. |
 | After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model, writes the ML score into Picks and today's top 3 into Historic-Picks. It builds features itself if the nightly job hasn't yet. |
 | All day | **Website.** Reads Picks, Historic-Picks, Metrics and Schedule straight from Supabase. There's no API server in between. |
 
@@ -166,7 +164,7 @@ FEATURE_SEND_EMAILS=false
 
 ### Run types
 
-The `first_run` at 3:00 AM ET and every later `normal_run` re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. Later refreshes correct the archive and site but aren't used for the email.
+The `first_run` at 3:00 AM ET and every later `normal_run` (the 10:30 AM ET refresh and each game-start run) re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. The game-start runs are created by `schedule_run` in `smartscore/utility.py` as `TriggerStateMachineAt_*` rules, 5 minutes after each distinct start time; the last one of the day is the `last_run`.
 
 ```
 first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb -> KickMLPicks

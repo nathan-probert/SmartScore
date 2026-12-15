@@ -582,28 +582,20 @@ Resources:
           RoleArn: !GetAtt EventBridgeInvokeRole.Arn
           Id: PlayerProcessingPipelineStateMachineTarget
 
-  # Mid-morning refresh: re-runs the projections phase (injuries, goalies,
-  # lineups, archive, publish) once the NHL.com article and RotoWire goalie
-  # table have their morning updates. CheckCompleted classifies this as a
-  # normal_run because the 08:00 UTC execution already published today.
-  # Deliberately no "last_game" input, so it can never be a last_run.
-  ProjectionsStepFunctionTrigger:
-    Type: AWS::Events::Rule
-    Properties:
-      ScheduleExpression: "cron(30 14 * * ? *)"  # 14:30 UTC = 10:30 EDT / 09:30 EST
-      State: ENABLED
-      Targets:
-        - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
-          RoleArn: !GetAtt EventBridgeInvokeRole.Arn
-          Id: PlayerProcessingPipelineProjectionsTarget
-          Input: '{"source": "eventBridge"}'
-
-  # Confirmation refresh: picks up starters named after the morning skate.
-  # Same normal_run path and idempotent upserts; runs before the email rule.
+  # The one daytime refresh: re-runs the projections phase (injuries,
+  # goalies, lineups, Tims, archive, publish) after the NHL.com article and
+  # RotoWire goalie table have their morning updates and starters are named
+  # after the morning skate. It is the last run before the email, and ends
+  # by kicking the ML job so the emailed picks carry fresh ML scores.
+  # CheckCompleted classifies it as a normal_run because the 08:00 UTC run
+  # already published today. Deliberately no "last_game" input, so it can
+  # never be a last_run. The per-game TriggerStateMachineAt_* rules
+  # (schedule_run) still restart the pipeline after each game start to
+  # refresh the Tims groups.
   ConfirmationStepFunctionTrigger:
     Type: AWS::Events::Rule
     Properties:
-      ScheduleExpression: "cron(30 15 * * ? *)"  # 15:15 UTC = 11:15 EDT / 10:15 EST
+      ScheduleExpression: "cron(30 15 * * ? *)"  # 15:30 UTC = 10:30 EST / 11:30 EDT
       State: ENABLED
       Targets:
         - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
@@ -611,35 +603,9 @@ Resources:
           Id: PlayerProcessingPipelineConfirmationTarget
           Input: '{"source": "eventBridge"}'
 
-  # Later refreshes for archive/site correctness. The projections article can
-  # lag a full slate (observed still serving the previous day at 11:24 ET), so
-  # these re-run the normal_run path after it updates. They are not used for
-  # the email; Picks replacement is a full wipe followed by a verified
-  # reinsert, and the archive upserts, so a repeated run is safe.
-  LineupRefreshStepFunctionTrigger:
-    Type: AWS::Events::Rule
-    Properties:
-      ScheduleExpression: "cron(0 17 * * ? *)"  # 17:00 UTC = 13:00 EDT / 12:00 EST
-      State: ENABLED
-      Targets:
-        - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
-          RoleArn: !GetAtt EventBridgeInvokeRole.Arn
-          Id: PlayerProcessingPipelineLineupRefreshTarget
-          Input: '{"source": "eventBridge"}'
-
-  EveningRefreshStepFunctionTrigger:
-    Type: AWS::Events::Rule
-    Properties:
-      ScheduleExpression: "cron(0 20 * * ? *)"  # 20:00 UTC = 16:00 EDT / 15:00 EST
-      State: ENABLED
-      Targets:
-        - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
-          RoleArn: !GetAtt EventBridgeInvokeRole.Arn
-          Id: PlayerProcessingPipelineEveningRefreshTarget
-          Input: '{"source": "eventBridge"}'
-
-  # Email goes out after both the projections and confirmation refreshes.
-  # 15:45 UTC = 11:45 EDT / 10:45 EST.
+  # Email goes out 15 minutes after the daytime refresh. Both rules are in
+  # UTC, so the gap holds across daylight saving.
+  # 15:45 UTC = 10:45 EST / 11:45 EDT.
   DailySendEmailTrigger:
     Type: AWS::Events::Rule
     Properties:
