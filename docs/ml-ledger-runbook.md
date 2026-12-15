@@ -76,8 +76,8 @@ no longer breaks a slate day. On a healthy day the gate skips in seconds.
 3. Seed the bucket once (one-time, ~10 minutes, ~130 MB of PostgREST
    reads - idempotent, re-runnable):
    ```bash
-   uv run python smartscore/scripts/backtrack/ml_ledger.py seed
-   uv run python smartscore/scripts/backtrack/ml_ledger.py verify
+   uv run python ml/ml_ledger.py seed
+   uv run python ml/ml_ledger.py verify
    ```
 4. Run the nightly job once by hand (Actions → ML Daily Picks → nightly →
    run workflow): it publishes the first `ML-Daily-Features` rows.

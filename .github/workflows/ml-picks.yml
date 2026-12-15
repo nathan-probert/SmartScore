@@ -4,7 +4,7 @@ name: ML Daily Picks
 # MLPicks Lambda/image surface. SAME inference path (the artifact -> Supabase
 # read -> build_frame/add_derived -> ensemble rank-mean -> daily_picks) with
 # the ONE write mode stat_update in
-# smartscore/scripts/backtrack/run_daily_picks.py: fill ONLY the stat column
+# ml/run_daily_picks.py: fill ONLY the stat column
 # on the site's OWN full-slate Picks-{ENV} rows (no wipe, no insert; the
 # top-3 challenge picks are log/summary output). The script's CLI is exactly
 # three knobs - --date, --dry, --env (dev|prod; unset = the step-level ENV
@@ -230,7 +230,7 @@ jobs:
             ARGS="${ARGS} --dry"
             echo "dry=true: the backfill step runs READ-ONLY (no upserts)"
           fi
-          uv run --frozen python smartscore/scripts/backtrack/backfill_missing_days.py ${ARGS}
+          uv run --frozen python ml/backfill_missing_days.py ${ARGS}
       # Prior stages this replaced (both REMOVED from the picks path):
       #  * `dump_store.py --load` (rebuild data/raw_nhl.sqlite from the
       #    committed data/dumps/ dumps) and `refresh_store.py --skip-load`
@@ -287,7 +287,7 @@ jobs:
             ARGS="${ARGS} --dry"
           fi
           echo "Trigger context: ${{ github.event_name }} (date:'${DISPATCH_DATE}' dry:'${DISPATCH_DRY}')"
-          uv run --with lightgbm==4.7.0 python smartscore/scripts/backtrack/run_daily_picks.py ${ARGS}
+          uv run --with lightgbm==4.7.0 python ml/run_daily_picks.py ${ARGS}
           # diagnostics for the job-summary wiring (per-step GITHUB_STEP_SUMMARY files)
           echo "step summary file: ${GITHUB_STEP_SUMMARY:-UNSET}"
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then wc -c "${GITHUB_STEP_SUMMARY}" || true; fi
@@ -435,7 +435,7 @@ jobs:
           if [ -n "$PUBLISH_DATE" ]; then
             DATE_ARGS+=(--date "$PUBLISH_DATE")
           fi
-          uv run --with lightgbm==4.7.0 python smartscore/scripts/backtrack/publish_daily_features.py --env prod "${DATE_ARGS[@]}"
+          uv run --with lightgbm==4.7.0 python ml/publish_daily_features.py --env prod "${DATE_ARGS[@]}"
         env:
           # Empty on schedule (publish stays on the tomorrow-ET default),
           # the dispatch `date` on a manual repair run, the gate-resolved

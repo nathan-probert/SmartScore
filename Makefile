@@ -51,7 +51,7 @@ watch_live:
 #   make backtrack-validate ENV=...  compare the local store against the archive
 #   make backtrack-export            write the gzipped dumps that get committed
 #   make backtrack-stats             summarise what the raw store holds
-BACKTRACK := smartscore/scripts/backtrack
+BACKTRACK := ml
 
 backtrack-load:
 	@echo "Rebuilding the raw store from data/dumps/"
