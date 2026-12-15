@@ -901,3 +901,26 @@ local path `SmartScore-deldev`):
   `data/raw_nhl.sqlite` (the one-row-per-player-game audit trail), so a
   full re-derivation is possible with `local_store.py --build --derive
   --publish` (all publishes now target `-prod`).
+
+## 12. Moving the ML job to SmartScoreML (and back)
+
+The same workflow now also lives in `nathan-probert/SmartScoreML`. The two
+copies must never both act (they share the ledger in Storage and the Picks
+`stat` column), so each one checks a repository variable,
+`ML_PICKS_ACTIVE` (Settings > Secrets and variables > Actions > Variables):
+
+| | SmartScore | SmartScoreML |
+| --- | --- | --- |
+| Default (variable unset) | active | idle |
+| Switched over | `ML_PICKS_ACTIVE=false` | `ML_PICKS_ACTIVE=true` |
+
+`MLPicksKick` sends every game-start kick to both repos (`GITHUB_REPO` is
+`SmartScore,SmartScoreML` in the template), and only the active one runs
+it. A failure to reach one repo is logged and does not fail the state; the
+kick fails only if no repo got it. The dispatch token needs Actions and
+Contents read & write on both repos.
+
+Switching over is setting the two variables; switching back is setting
+SmartScore's to `true` (or deleting it) and SmartScoreML's to `false`. No
+deploy either way. Manual `workflow_dispatch` runs are never gated, so a
+dry run in SmartScoreML works before the switch.
