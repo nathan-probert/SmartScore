@@ -1,5 +1,5 @@
 """Record what actually happened in each completed game: lines, pairs, PP
-units and starting goalies.
+units, starting goalies and each player's box score line.
 
 The morning pipeline stores the PROJECTED lineup on every skater row
 (``lineup_unit``/``pp_unit`` from NHL.com and RotoWire, ``opp_goalie_*`` from
@@ -9,7 +9,12 @@ the starter feeds). This module stores the answer key next to it, in
 * skaters: F1-F4 / D1-D3 and PP1/PP2 rebuilt from the NHL shift chart by
   :func:`shift_lineups.reconstruct_game` (``lineup_status`` ACTUAL);
 * goalies: the box score's ``starter`` flag (the goalie with the most ice
-  time stands in when a payload carries no flag for a team).
+  time stands in when a payload carries no flag for a team);
+* everyone: the box score line (goals, assists, points, shots, power play
+  goals, PIM for skaters; shots against, saves, goals against for goalies).
+  This is the per-game history SmartScoreML copies into its training
+  ledger, so SmartScore is the only place that reads game results from the
+  NHL.
 
 It runs from the morning Backfill step and looks back
 :data:`LOOKBACK_DAYS` days, skipping games already stored, so a shift chart
@@ -79,9 +84,48 @@ def _boxscore_players(boxscore: Dict) -> List[Dict]:
                         "position": player.get("position"),
                         "toi_min": _toi_minutes(player.get("toi")),
                         "starter": player.get("starter") if group == "goalies" else None,
+                        **_stat_line(player, group == "goalies"),
                     }
                 )
     return players
+
+
+#: Box score field -> column, per player type. Fields a player type does
+#: not have stay NULL.
+SKATER_STATS = {
+    "goals": "goals",
+    "assists": "assists",
+    "points": "points",
+    "sog": "shots",
+    "powerPlayGoals": "power_play_goals",
+    "pim": "pim",
+}
+GOALIE_STATS = {"shotsAgainst": "shots_against", "saves": "saves", "goalsAgainst": "goals_against"}
+STAT_COLUMNS = tuple(SKATER_STATS.values()) + tuple(GOALIE_STATS.values())
+
+
+def _int_or_none(value) -> Optional[int]:
+    try:
+        return None if value in (None, "") else int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stat_line(player: Dict, is_goalie: bool) -> Dict[str, Optional[int]]:
+    """The player's box score counts. A skater's missing count is 0 (the
+    feed omits zeros on some payloads); a goalie's skater columns stay NULL
+    and the other way round."""
+    line = dict.fromkeys(STAT_COLUMNS)
+    if is_goalie:
+        for field, column in GOALIE_STATS.items():
+            line[column] = _int_or_none(player.get(field))
+        line["goals"] = _int_or_none(player.get("goals"))
+        line["assists"] = _int_or_none(player.get("assists"))
+        line["pim"] = _int_or_none(player.get("pim"))
+    else:
+        for field, column in SKATER_STATS.items():
+            line[column] = _int_or_none(player.get(field)) or 0
+    return line
 
 
 def _goalie_starts(goalies: List[Dict]) -> Dict[int, bool]:
@@ -125,13 +169,15 @@ def build_rows(date: str, game_id: int, boxscore: Dict, shifts: List[Dict]) -> L
                 "lineup_status": "ACTUAL" if (is_goalie or unit) else None,
                 "started": starts.get(player["player_id"]) if is_goalie else None,
                 "toi_min": player["toi_min"],
+                **{column: player[column] for column in STAT_COLUMNS},
             }
         )
     return rows
 
 
 def stored_game_ids(dates: Iterable[str]) -> Set[int]:
-    """Games that already have a complete lineup (a skater with a unit)."""
+    """Games that are fully stored: a skater with a unit and a stat line.
+    A game stored before the stat columns existed is fetched once more."""
     dates = list(dates)
     if not dates:
         return set()
@@ -140,6 +186,7 @@ def stored_game_ids(dates: Iterable[str]) -> Set[int]:
         .select("game_id")
         .in_("date", dates)
         .not_.is_("lineup_unit", "null")
+        .not_.is_("goals", "null")
         .execute()
         .data
         or []

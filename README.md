@@ -89,7 +89,7 @@ Every live table has a `-prod` and a `-dev` copy, chosen by the `ENV` setting. T
 | `Schedule` | Today's games and teams | Pipeline (Teams step) | Website |
 | `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML jobs (today's rows, nightly ledger update) |
 | `Working-Players` / `-Teams` / `-Goalies` | Scratch copy of the day's data so later runs don't refetch it | Pipeline | Pipeline |
-| `Lineups-Actual` | Real post-game forward lines, D pairs, PP units and the starting goalie, from NHL shift charts | Pipeline (morning Backfill, last 3 days) | ML nightly job (copies into the ledger) |
+| `Lineups-Actual` | One row per player per completed game: real forward line, D pair, PP unit and starting goalie (from NHL shift charts), plus the box score line (goals, assists, points, shots, PP goals, PIM; shots against, saves, goals against for goalies) | Pipeline (morning Backfill, last 3 days) | ML ledger job (copies into the training ledger) |
 | `ML-Daily-Features` (prod only) | Model-ready features for each player on the slate | ML nightly job | ML picks job |
 | `user_preferences` | Whether a signed-in user wants the email | Website (account page) | NotifyUsers, with Supabase Auth emails |
 
@@ -182,7 +182,7 @@ last_run   -> LoadWorkingSet -> PublishToDb -> KickMLPicks   # every game has st
 - Starting goalies: `https://www.rotowire.com/hockey/tables/projected-goalies.php?date=YYYY-MM-DD` (JSON, no auth, `Confirmed / Expected / Unknown`)
 - Goalie + skater stats: official NHL API `api-web.nhle.com` (`goalie-stats-leaders/current`, `player/{id}/landing`, `player/{id}/game-log/now`, `club-stats/{team}/now`, `gamecenter/{gameId}/boxscore` with `starter=true` for backfill). `club-stats/{team}/now` is **current season only** and returns no goalies until the team plays a regular-season game, so `opp_goalie_*` stats are legitimately null in preseason. A goalie with no games this season has no current-season stats, and prior-season numbers are deliberately not backfilled.
 - Opposing goalie: recorded per skater as `opp_goalie_*` fields (name, team, status, GAA, save %, record) by `handle_get_goalies`, between `GetInjuries` and `GetTims`.
-- Actual lineups: NHL shift charts and box scores, read by `smartscore/actual_lineups.py` during the morning Backfill.
+- Actual lineups and per-game box score lines: NHL shift charts and box scores, read by `smartscore/actual_lineups.py` during the morning Backfill. This is the only place game results are read from the NHL; SmartScoreML copies them from `Lineups-Actual` into its ledger.
 - Tims groups: `api.hockeychallengehelper.com`.
 
 > If the RotoWire tables endpoints ever change or break (undocumented, embedded via `loadTableRW` in `starting-goalies.php` / `injury-report.php`), use [DailyFaceoff](https://www.dailyfaceoff.com/starting-goalies/) as the fallback for both starting goalies (`Confirmed / Likely` + timestamp + source, server-rendered HTML, scrapable with BeautifulSoup) and injuries ([line combos / injury list](https://www.dailyfaceoff.com/teams/)). RotoWire team codes differ from the NHL API (`MON` vs `MTL`, `LAS` vs `VGK`), so keep the map in sync. Its `/_next/data/.../line-combinations.json` endpoint referenced in older notes now returns 404.
