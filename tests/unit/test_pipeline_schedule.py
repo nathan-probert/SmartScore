@@ -406,9 +406,10 @@ def test_asl_routing_per_run_status():
         assert trace.index("PublishToDb") < trace.index("KickMLPicks")
 
 
+@patch("event_handler.record_actual_lineups_for_yesterday")
 @patch("event_handler.backfill_dates")
 @patch("event_handler.check_db_for_date", return_value=False)
-def test_first_run_status_survives_check_completed_backfill_and_parse(mock_check_db, mock_backfill):
+def test_first_run_status_survives_check_completed_backfill_and_parse(mock_check_db, mock_backfill, mock_lineups):
     """B1: the real first-run entry must still have first_run at GetInjuries."""
     state = handle_check_completed({}, {})
     state = handle_backfill(state, {})

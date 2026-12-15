@@ -250,7 +250,9 @@ Resources:
       Handler: event_handler.handle_backfill
       Role: !GetAtt LambdaExecutionRole.Arn
       Runtime: python3.12
-      Timeout: 60
+      # 300s: besides the scored backfill this also records yesterday's actual
+      # lineups (two NHL requests per completed game, actual_lineups.py).
+      Timeout: 300
       MemorySize: 128
       Environment:
         Variables:

@@ -13,6 +13,7 @@ from smartscore_info_client.models.player import Player, PlayerInfo
 from smartscore_info_client.models.team import GameTeam, TeamInfo
 from smartscore_info_client.utility import RateLimitError, exponential_backoff_request
 
+from actual_lineups import record_actual_lineups
 from constants import DAYS_TO_KEEP_HISTORIC_DATA, NUM_EXPECTED_PLAYERS
 from email_utility import send_email
 from feature_flags import NHL_MOCK_FLAG, is_feature_enabled
@@ -278,6 +279,16 @@ def get_tims(players, allow_empty=False):
                 print(f"Player id {id} not found in player list")
 
     return players
+
+
+def record_actual_lineups_for_yesterday():
+    """Store actual lines, pairs, PP units and goalie starters for recently
+    completed games (actual_lineups.py). Skipped on the mock NHL client,
+    which has no box score or shift-chart fixtures; never raises."""
+    if is_feature_enabled(NHL_MOCK_FLAG):
+        logger.info("Actual lineups: skipped (mock NHL client)")
+        return None
+    return record_actual_lineups(get_nhl_client(), get_date(subtract_days=1))
 
 
 def backfill_dates():
@@ -1218,10 +1229,11 @@ def merge_lineup_data(
         List of players with added ``lineup_unit``, ``lineup_position_group``,
         ``pp_unit`` and ``lineup_status`` fields.
 
-        ``lineup_unit`` is only set for forwards (F1-F4); defence pairings and
-        goalie designations are parsed and available on the source payload but not
-        stored per skater, since the picks table is skater-scoped. ``lineup_status``
-        is PROJECTED when a forward line matched and UNKNOWN otherwise. A player
+        ``lineup_unit`` is the projected forward line (F1-F4) or defence pair
+        (D1-D3). Goalie designations stay off the skater rows (the picks table is
+        skater-scoped); the opposing starter lands on ``opp_goalie_*`` instead.
+        ``lineup_status`` is PROJECTED when a line or pair matched and UNKNOWN
+        otherwise. A player
         who is missing from a partial payload keeps the values already on the row
         (the 03:00 working set) instead of being reset to UNKNOWN.
     """
@@ -1268,15 +1280,15 @@ def merge_lineup_data(
         entry = entries.get(normalize_player_name(player.get("name", "")), {})
 
         unit = entry.get("unit") or ""
-        is_forward = unit.startswith("F")
+        is_skater_unit = unit.startswith(("F", "D"))
         pp_unit = entry.get("pp_unit")
 
-        if is_forward:
+        if is_skater_unit:
             player["lineup_unit"] = unit
             player["lineup_position_group"] = unit[:1]
             player["lineup_status"] = "PROJECTED"
         elif unit:
-            # Defence pair / goalie group: parsed but not stored as a forward line.
+            # Goalie group: not a skater line.
             player["lineup_unit"] = None
             player["lineup_position_group"] = unit[:1]
             player["lineup_status"] = "UNKNOWN"
@@ -1293,13 +1305,13 @@ def merge_lineup_data(
             player.setdefault("pp_unit", None)
 
         total += 1
-        matched += bool(is_forward)
+        matched += bool(is_skater_unit)
         pp_matched += pp_unit is not None
 
-    logger.info(f"Matched {matched}/{total} players to a projected forward line, {pp_matched} to a PP unit")
+    logger.info(f"Matched {matched}/{total} players to a projected line or pair, {pp_matched} to a PP unit")
     if total and matched == 0 and pp_matched == 0:
         logger.warning(
-            "No lineup data matched (0 forward lines, 0 PP units); check that the sources and the "
+            "No lineup data matched (0 lines or pairs, 0 PP units); check that the sources and the "
             "player list refer to the same slate and club names"
         )
 

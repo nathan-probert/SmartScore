@@ -176,15 +176,19 @@ def test_merge_warns_when_source_covers_no_player_team(caplog):
     assert "not on this slate" in caplog.text
 
 
-def test_merge_assigns_defence_pair_as_non_forward_group():
-    """D-pairing is parsed but not stored per skater; status stays UNKNOWN."""
-    players = [{"name": "Travis Sanheim", "team_name": "Flyers"}]
+def test_merge_stores_projected_defence_pair():
+    """D-pairs are stored like forward lines: D1-D3, status PROJECTED."""
+    players = [
+        {"name": "Travis Sanheim", "team_name": "Flyers"},
+        {"name": "Jamie Drysdale", "team_name": "Flyers"},
+    ]
 
     result = merge_lineup_data(players, _nhl_games(), [])
 
-    assert result[0]["lineup_unit"] is None
+    assert result[0]["lineup_unit"] == "D1"
+    assert result[1]["lineup_unit"] == "D2"
     assert result[0]["lineup_position_group"] == "D"
-    assert result[0]["lineup_status"] == "UNKNOWN"
+    assert {r["lineup_status"] for r in result} == {"PROJECTED"}
 
 
 def test_merge_assigns_pp_unit_without_forward_line():
