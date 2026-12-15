@@ -5,9 +5,11 @@ fill `stat` on `Picks-{ENV}`, model training, and the offline tools that built
 the historical store. It runs from `.github/workflows/ml-picks.yml`, not from the
 Lambda stack, and talks to the rest of SmartScore only through Supabase.
 
-This folder is self-contained: nothing here imports from `smartscore/`.
-`ml_config.py` holds its own Supabase client and `name_keys.py` its own copy of
-the player-name join key. It is staged to move into the SmartScoreML repo.
+Nothing on the live path imports from `smartscore/`: `ml_config.py` holds its
+own Supabase client and `name_keys.py` its own copy of the player-name join key.
+The one remaining link is a lazy import of `smartscore/nhl_lineups.py` inside
+the offline `snapshot_projected.py` (it reuses the lineup scrapers). It has to be
+vendored or dropped before this folder moves into the SmartScoreML repo.
 
 | Live path (run by `ml-picks.yml`) | Role |
 | --- | --- |
