@@ -1,7 +1,7 @@
 # Spec: Supabase columns the SmartScore ML ensemble needs to train/predict purely in-cloud
 
-Written against `smartscore/scripts/backtrack/model.py` and
-`smartscore/scripts/backtrack/local_store.py` at **c82b2e7** (branch
+Written against `ml/model.py` and
+`ml/local_store.py` at **c82b2e7** (branch
 `feat/feed-fidelity`). Goal: option 1 of the AWS free-tier plan — publish
 the columns that are currently computed locally against
 `data/raw_nhl.sqlite` so `model.py` (`shot_features()`, `club_map()`,

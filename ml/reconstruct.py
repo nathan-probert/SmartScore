@@ -67,16 +67,16 @@ team-date.
 Usage::
 
     # One player, one season, print only. Fast and needs no database access.
-    uv run python smartscore/scripts/backtrack/reconstruct.py --player 8476967 --season 20232024 --dry-run
+    uv run python ml/reconstruct.py --player 8476967 --season 20232024 --dry-run
 
     # Same player, plus a diff against the archive.
-    uv run python smartscore/scripts/backtrack/reconstruct.py --player 8476967 --season 20232024
+    uv run python ml/reconstruct.py --player 8476967 --season 20232024
 
     # Full run. Discovers every player from box scores (tens of minutes); writes nothing.
-    uv run python smartscore/scripts/backtrack/reconstruct.py --dry-run
+    uv run python ml/reconstruct.py --dry-run
 
     # Full run writing to the backtrack table.
-    uv run python smartscore/scripts/backtrack/reconstruct.py --write
+    uv run python ml/reconstruct.py --write
 
 Idempotent: upserts on ``(date, player_id)``, so a re-run converges.
 
@@ -89,7 +89,7 @@ import os
 import sys
 from functools import cache
 
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from aws_lambda_powertools import Logger  # noqa: E402
 from nhl_client import (  # noqa: E402
@@ -113,7 +113,7 @@ logger = Logger()
 # functools.cache does the memoising so there is no module-level mutable global.
 @cache
 def config():
-    from config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: PLC0415
+    from ml_config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: PLC0415
 
     return ENV, SUPABASE_ADMIN_CLIENT
 

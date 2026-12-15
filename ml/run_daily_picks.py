@@ -142,15 +142,14 @@ import pandas as pd
 # tree up in smartscore/ - the SAME modules the handler imported, just
 # reached through the repo layout instead of a container image.
 _here = Path(__file__).resolve()
-_root = _here.parents[2]
-sys.path.insert(0, str(_root / "smartscore"))
+_root = _here.parents[1]
+sys.path.insert(0, str(_here.parent))
 sys.path.insert(1, str(_here.parent))
 import ml_ledger  # noqa: E402  (same directory: the per-season ledger files + the shared season rule)
 import model  # noqa: E402
 import publish_daily_features  # noqa: E402  (same directory: the nightly publisher's published column list)
+from ml_config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: E402
 from team_map import TEAM_ABBREV_TO_PLACE  # noqa: E402
-
-from config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: E402
 
 # The Picks-{ENV} conventions (save_to_db, utility.py) are kept as
 # documentation-of-record; the write itself is the STAT-ONLY PATCH of

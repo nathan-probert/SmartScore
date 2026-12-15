@@ -77,9 +77,9 @@ game played that day (~12-16 games/night worst case). Progress logs every
 
 Usage (the ml-picks workflow's first step, before inference)::
 
-    uv run python smartscore/scripts/backtrack/backfill_missing_days.py --env prod
-    uv run python smartscore/scripts/backtrack/backfill_missing_days.py --env prod --dry
-    uv run python smartscore/scripts/backtrack/backfill_missing_days.py --env prod --through-date 2026-10-27
+    uv run python ml/backfill_missing_days.py --env prod
+    uv run python ml/backfill_missing_days.py --env prod --dry
+    uv run python ml/backfill_missing_days.py --env prod --through-date 2026-10-27
 """
 
 import argparse
@@ -90,15 +90,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 _here = Path(__file__).resolve()
-_root = _here.parents[3]
-sys.path.insert(0, str(_root / "smartscore"))
+_root = _here.parents[1]
+sys.path.insert(0, str(_here.parent))
 sys.path.insert(1, str(_here.parent))
 
 import ml_history_store  # noqa: E402
 import nhl_client  # noqa: E402
+from ml_config import SUPABASE_ADMIN_CLIENT  # noqa: E402
 from nhl_client import CACHE_DIR, fetch_boxscore, fetch_schedule  # noqa: E402
-
-from config import SUPABASE_ADMIN_CLIENT  # noqa: E402
 
 # The only game states this backfill will fetch a box score for. FINAL and OFF
 # both mean completed (nhl_client.season_games lines 221-222); anything else -
@@ -458,8 +457,7 @@ def backfill(env, through_date=None, dry=False, delay_seconds=None):
         raise RuntimeError(
             f"the shared history ledger ({SHARED_HISTORY_LEDGER}) is empty: "
             + (
-                "bootstrap the local store first: uv run python smartscore/scripts/backtrack/ml_history_store.py "
-                "--bootstrap"
+                "bootstrap the local store first: uv run python ml/ml_history_store.py --bootstrap"
                 if ml_history_store.backend() == "sqlite"
                 else "run the publish/bootstrap chain once (make backtrack-publish ENV=prod) - "
                 "the helper never bootstraps"

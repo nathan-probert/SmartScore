@@ -22,9 +22,9 @@ and survives only for local store maintenance on the owner box:
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/refresh_store.py
-    uv run python smartscore/scripts/backtrack/refresh_store.py --through 2026-10-27
-    uv run python smartscore/scripts/backtrack/refresh_store.py --skip-load   # crawl only
+    uv run python ml/refresh_store.py
+    uv run python ml/refresh_store.py --through 2026-10-27
+    uv run python ml/refresh_store.py --skip-load   # crawl only
 
 There is no Supabase here at all: publishing (make backtrack-publish) stays
 an owner-side chain that this script neither needs nor touches.
@@ -35,7 +35,7 @@ import datetime
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import dump_store  # noqa: E402

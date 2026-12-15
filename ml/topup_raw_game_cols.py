@@ -40,8 +40,8 @@ IDEMPOTENT: PK upserts, so a re-run is a safe overwrite, not an append.
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/topup_raw_game_cols.py --env dev
-    uv run python smartscore/scripts/backtrack/topup_raw_game_cols.py --env prod
+    uv run python ml/topup_raw_game_cols.py --env dev
+    uv run python ml/topup_raw_game_cols.py --env prod
 """
 
 import argparse
@@ -52,7 +52,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.append(str(Path(__file__).resolve().parents[2]))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 from model import SUPABASE_ADMIN_CLIENT, _month_windows, _toi_minutes, player_table  # noqa: E402
 from publish_shot_cols import RAW_GAME_COLUMNS, raw_game_columns_landed, raw_game_map  # noqa: E402

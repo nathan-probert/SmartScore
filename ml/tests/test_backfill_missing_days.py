@@ -17,11 +17,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "smartscore"))
-sys.path.insert(1, str(ROOT / "smartscore" / "scripts" / "backtrack"))
+sys.path.insert(1, str(ROOT / "ml"))
 
-_spec = importlib.util.spec_from_file_location(
-    "backfill", ROOT / "smartscore" / "scripts" / "backtrack" / "backfill_missing_days.py"
-)
+_spec = importlib.util.spec_from_file_location("backfill", ROOT / "ml" / "backfill_missing_days.py")
 bf = importlib.util.module_from_spec(_spec)
 sys.modules["backfill"] = bf
 _spec.loader.exec_module(bf)
@@ -684,7 +682,7 @@ def test_null_raw_rows_warn_and_recompute_over_partial_prefix(capsys):
 def _load_publish_daily_features():
     spec = importlib.util.spec_from_file_location(
         "publish_daily_features_stage2_test",
-        ROOT / "smartscore" / "scripts" / "backtrack" / "publish_daily_features.py",
+        ROOT / "ml" / "publish_daily_features.py",
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -692,9 +690,7 @@ def _load_publish_daily_features():
 
 
 def _load_run_daily_picks():
-    spec = importlib.util.spec_from_file_location(
-        "run_daily_picks_stage2_test", ROOT / "smartscore" / "scripts" / "backtrack" / "run_daily_picks.py"
-    )
+    spec = importlib.util.spec_from_file_location("run_daily_picks_stage2_test", ROOT / "ml" / "run_daily_picks.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

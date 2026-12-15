@@ -11,14 +11,14 @@ output in ``data/bg/<name>.log``.
 
 Usage::
 
-    python smartscore/scripts/backtrack/run_background.py --name bt-2023 --season 20232024 --write
-    python smartscore/scripts/backtrack/run_background.py --name build-2023 --cmd build --season 20232024
-    python smartscore/scripts/backtrack/run_background.py --name lineups-2023 --cmd lineups --season 20232024
-    python smartscore/scripts/backtrack/run_background.py --name publish-2023 --cmd publish --season 20232024
-    python smartscore/scripts/backtrack/run_background.py --name goalies-2023 --cmd publish-goalies --season 20232024
-    python smartscore/scripts/backtrack/run_background.py --name bt-2023 --status
-    python smartscore/scripts/backtrack/run_background.py --name bt-2023 --tail 40
-    python smartscore/scripts/backtrack/run_background.py --name bt-2023 --stop
+    python ml/run_background.py --name bt-2023 --season 20232024 --write
+    python ml/run_background.py --name build-2023 --cmd build --season 20232024
+    python ml/run_background.py --name lineups-2023 --cmd lineups --season 20232024
+    python ml/run_background.py --name publish-2023 --cmd publish --season 20232024
+    python ml/run_background.py --name goalies-2023 --cmd publish-goalies --season 20232024
+    python ml/run_background.py --name bt-2023 --status
+    python ml/run_background.py --name bt-2023 --tail 40
+    python ml/run_background.py --name bt-2023 --stop
 """
 
 import argparse
@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 BG_DIR = REPO_ROOT / "data" / "bg"
 RECONSTRUCT = REPO_ROOT / "smartscore" / "scripts" / "backtrack" / "reconstruct.py"
 LOCAL_STORE = REPO_ROOT / "smartscore" / "scripts" / "backtrack" / "local_store.py"

@@ -60,7 +60,7 @@ by the metric being evaluated and pick the top one; the pick is a hit iff
 USAGE
 
     cd SmartScore-backtrack
-    uv run python smartscore/scripts/backtrack/model.py --env dev \
+    uv run python ml/model.py --env dev \
         [--refresh] [--split kfold|seasons] [--splits 5] [--test-start DATE] [--min-season YEAR] \
         [--train-subset challenge|all] [--model ensemble|hgb|lgbm|extratrees] [--lgbm-config a|b|c]
         [--lineup none|projected|oracle] [--seed N] [--ranker none|lambdarank] [--model-file PATH]
@@ -87,8 +87,9 @@ import pandas as pd
 
 # config.py sits in smartscore/; pytest finds it via pythonpath = ["smartscore"],
 # a direct run needs the same directory on sys.path.
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
+from ml_config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: E402
 from sklearn.ensemble import HistGradientBoostingClassifier  # noqa: E402
 from sklearn.impute import SimpleImputer  # noqa: E402
 from sklearn.linear_model import LogisticRegression  # noqa: E402
@@ -96,13 +97,11 @@ from sklearn.metrics import roc_auc_score  # noqa: E402
 from sklearn.pipeline import make_pipeline  # noqa: E402
 from sklearn.preprocessing import StandardScaler  # noqa: E402
 
-from config import ENV, SUPABASE_ADMIN_CLIENT  # noqa: E402
-
 sys.path.append(os.path.dirname(__file__))
 from lineup_project import project as project_lineups  # noqa: E402
 
-CACHE_DIR = Path(__file__).resolve().parents[3] / "data" / "ml"
-RAW_DB = Path(__file__).resolve().parents[3] / "data" / "raw_nhl.sqlite"
+CACHE_DIR = Path(__file__).resolve().parents[1] / "data" / "ml"
+RAW_DB = Path(__file__).resolve().parents[1] / "data" / "raw_nhl.sqlite"
 PAGE = 10_000
 
 # Where the frame's shot/TOI block and club identity come from. "sqlite"

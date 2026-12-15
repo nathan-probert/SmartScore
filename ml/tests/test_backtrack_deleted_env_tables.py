@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, "smartscore/scripts/backtrack")
+sys.path.insert(0, "ml")
 
 from deleted_env_tables import DELETED_BACKTRACK_TABLES, guard_backtrack_table
 

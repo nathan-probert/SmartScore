@@ -11,7 +11,7 @@ is an owner-invoked, one-shot command.
 
 RAMBLE FREE / NO FORKING
 
-Every hyperparameter lives in ``smartscore/scripts/backtrack/model.py``
+Every hyperparameter lives in ``ml/model.py``
 (fit_hgb, fit_lgbm, fit_logreg, fit_ranker pins). This script imports model.py
 math verbatim and adds one thing only: the deployment mode, where ALL scored
 rows through --through-date are ONE training fold (no held-out test, no fold
@@ -68,7 +68,7 @@ either; joblib dedupes the shared estimator references):
 USAGE (owner-run, from the repo root; .env supplies Supabase config when
 --source supabase; sqlite uses data/raw_nhl.sqlite)
 
-    uv run python smartscore/scripts/backtrack/train_export.py \
+    uv run python ml/train_export.py \
         [--through-date YYYY-MM-DD] [--seed 0] [--env dev]
         [--source sqlite|supabase] [--oof] [--upload]
         [--s3-bucket ML_S3_BUCKET] [--s3-prefix predict/ml]
@@ -88,7 +88,7 @@ from pathlib import Path
 
 import numpy as np  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "smartscore"))
 sys.path.insert(1, Path(__file__).resolve().parent)
 
@@ -422,7 +422,7 @@ def run_oof(frame, args):
 
 def upload_artifact(path, args):
     if args.storage_bucket:
-        from config import SUPABASE_ADMIN_CLIENT  # noqa: PLC0415  (service-role client; .env / CI secrets)
+        from ml_config import SUPABASE_ADMIN_CLIENT  # noqa: PLC0415  (service-role client; .env / CI secrets)
 
         prefix = (args.s3_prefix or "predict/ml").rstrip("/")
         key = f"{prefix}/{path.name}"

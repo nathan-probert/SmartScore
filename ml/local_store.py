@@ -44,14 +44,14 @@ endpoint never carries this field" are different facts and worth telling apart.
 
 Usage::
 
-    uv run python smartscore/scripts/backtrack/local_store.py --ingest-cache
-    uv run python smartscore/scripts/backtrack/local_store.py --build 20232024
-    uv run python smartscore/scripts/backtrack/local_store.py --derive 20232024
-    uv run python smartscore/scripts/backtrack/local_store.py --feeds 20232024
-    uv run python smartscore/scripts/backtrack/local_store.py --publish 20232024
-    uv run python smartscore/scripts/backtrack/local_store.py --publish-team 20232024
-    uv run python smartscore/scripts/backtrack/local_store.py --publish-goalies 20232024
-    uv run python smartscore/scripts/backtrack/local_store.py --stats
+    uv run python ml/local_store.py --ingest-cache
+    uv run python ml/local_store.py --build 20232024
+    uv run python ml/local_store.py --derive 20232024
+    uv run python ml/local_store.py --feeds 20232024
+    uv run python ml/local_store.py --publish 20232024
+    uv run python ml/local_store.py --publish-team 20232024
+    uv run python ml/local_store.py --publish-goalies 20232024
+    uv run python ml/local_store.py --stats
 """
 
 import argparse
@@ -61,7 +61,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parents[2]))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 from deleted_env_tables import guard_backtrack_table  # noqa: E402
 from goalie_client import fetch_goalies, parse_goalies  # noqa: E402
@@ -80,7 +80,7 @@ from reconstruct import config  # noqa: E402 - lazy Supabase client, only needed
 from team_map import to_place  # noqa: E402
 from tims_client import fetch_history, parse_history  # noqa: E402
 
-DB_PATH = Path(__file__).resolve().parents[3] / "data" / "raw_nhl.sqlite"
+DB_PATH = Path(__file__).resolve().parents[1] / "data" / "raw_nhl.sqlite"
 # CACHE_DIR is re-exported from nhl_client - the HTTP cache lives outside the
 # smartscore subtree at the repo root (data/cache), so it can never ride the
 # Lambda zip. Kept as a module attribute because --ingest-cache/--build default
