@@ -6,6 +6,9 @@ on:
       - main
   pull_request:
     types: [opened, synchronize, reopened, labeled]
+  # Run from the Actions tab on main to force a prod deploy even when only
+  # non-deployed files changed.
+  workflow_dispatch:
 
 # Serialize runs per ref so two concurrent runs never deploy the same stack at
 # once (AWS Lambda allows only one in-flight code update per function).
@@ -14,6 +17,74 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Decides whether this push touches anything the deploy ships. Lint and
+  # tests always run; migrate and deploy are skipped when only files outside
+  # DEPLOY_PATHS changed (README, docs/, research/, ml/, tests other than the
+  # NHL fixtures, other workflows). Keep DEPLOY_PATHS in step with what
+  # build_scripts/deploy.sh packages.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.diff.outputs.deploy }}
+    env:
+      DEPLOY_PATHS: >-
+        smartscore/
+        templates/
+        build_scripts/
+        supabase/
+        tests/fixtures/nhl/
+        pyproject.toml
+        uv.lock
+        .github/workflows/deploy.yml
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Check for deployed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "Manual run: deploying."
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" = "pull_request" ]; then
+            range="$BASE...$HEAD"
+          else
+            range="$BEFORE..$HEAD"
+          fi
+          # Fall back to deploying when the range can't be diffed (a first
+          # push has an all-zero BEFORE, or a force push dropped it).
+          if ! changed=$(git diff --name-only "$range" 2>/dev/null); then
+            echo "Could not diff $range: deploying to be safe."
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Changed files:"
+          echo "$changed"
+          deploy=false
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            for path in $DEPLOY_PATHS; do
+              # A folder (trailing /) matches everything under it; a file
+              # matches only itself.
+              case "$path" in
+                */) [[ "$file" == "$path"* ]] && deploy=true ;;
+                *) [[ "$file" == "$path" ]] && deploy=true ;;
+              esac
+            done
+          done <<< "$changed"
+          echo "deploy=$deploy"
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
   setup:
     runs-on: ubuntu-latest
     if: always()
@@ -100,15 +171,17 @@ jobs:
         run: make test
 
   migrate:
-    needs: [lint, test]
+    needs: [changes, lint, test]
     runs-on: ubuntu-latest
     # Same gate as deploy: apply pending migrations to the dev tables for a
-    # deploy-labelled PR, to the prod tables on a merge to main.
+    # deploy-labelled PR, to the prod tables on a merge to main. Skipped with
+    # deploy when the change touches no deployed files (see changes).
     if: |
       needs.lint.result == 'success' && needs.test.result == 'success' && (
         (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
         (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy'))
-      )
+      ) && needs.changes.outputs.deploy == 'true'
     env:
       ENV: ${{ github.ref == 'refs/heads/main' && 'prod' || 'dev' }}
       DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -190,13 +263,14 @@ jobs:
           done
 
   deploy:
-    needs: [lint, test, migrate]
+    needs: [changes, lint, test, migrate]
     runs-on: ubuntu-latest
     if: |
       needs.lint.result == 'success' && needs.test.result == 'success' && needs.migrate.result == 'success' && (
         (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
         (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'deploy'))
-      )
+      ) && needs.changes.outputs.deploy == 'true'
     outputs:
       env_was_dev: ${{ steps.env-detect.outputs.is_dev }}
     env:

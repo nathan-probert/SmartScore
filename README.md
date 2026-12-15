@@ -250,6 +250,8 @@ Deploy to AWS (normally done by CI on merge to `main`):
 - **Linux/macOS:** `bash build_scripts/deploy.sh` (or `chmod +x build_scripts/deploy.sh` and run `./build_scripts/deploy.sh`)
 - **Windows (Git Bash or similar):** `sh build_scripts/deploy.sh`. Make sure Docker is running with the image `public.ecr.aws/amazonlinux/amazonlinux:2`.
 
+CI only deploys when a change touches something that ships: `smartscore/`, `templates/`, `build_scripts/`, `supabase/`, `tests/fixtures/nhl/`, `pyproject.toml`, `uv.lock` or the deploy workflow itself. A change to anything else, such as this README, `docs/`, `research/`, `ml/` or other tests, still runs lint and tests but skips the migrations and the deploy. To force a prod deploy anyway, run the "Lint, Test, and Deploy" workflow on `main` from the Actions tab.
+
 ### Database migrations
 
 Migrations in `supabase/migrations/*.sql` are applied automatically by CI before the Lambda deploy. Each file uses an `__ENV__` table-name placeholder that CI substitutes: PRs with the `deploy` label apply to the `dev` tables, and merges to `main` apply to the `prod` tables. psql keeps no migration history, so every file is re-applied on each run and must be idempotent.
