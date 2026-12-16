@@ -32,7 +32,7 @@ flowchart LR
 
   subgraph SB[Supabase]
     PG[("Postgres tables<br/>Picks, Historic-Picks, Metrics,<br/>Schedule, Player-Snapshots,<br/>Working-*, Lineups-Actual,<br/>ML-Daily-Features, user_preferences")]
-    ST[("Storage: ml-artifacts<br/>ml/ledger/ training history<br/>predict/ml/ trained models<br/>nhl/dumps/ raw NHL dumps")]
+    ST[("Storage: ml-artifacts<br/>ml/ledger/ training history<br/>predict/ml/ trained models<br/>ml/runs/ training run logs<br/>nhl/dumps/ raw NHL dumps")]
   end
 
   subgraph GHA[GitHub Actions]
@@ -43,7 +43,7 @@ flowchart LR
 
   WEB[Website on Netlify<br/>SmartScore-UI]
   MAIL[Brevo email<br/>to opted-in users]
-  DEV[Your computer<br/>train_export.py]
+  DEV[Your computer<br/>train_export.py, then<br/>deploy_artifact.py]
 
   NHL --> PIPE
   RW --> PIPE
@@ -61,7 +61,7 @@ flowchart LR
   PG -->|reads| WEB
   PG -->|"picks + opt-ins"| NOTIFY
   NOTIFY -->|sends| MAIL
-  DEV -->|"uploads model"| ST
+  DEV -->|"deploy_artifact.py uploads model"| ST
   ST -->|"pulls ledger"| DEV
 ```
 
@@ -74,7 +74,7 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 | Time (ET) | What happens |
 |---|---|
 | 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
-| 4:30 AM | **Nightly ledger job** (SmartScoreML). Copies the last 7 days of `Lineups-Actual` into the training ledger. No NHL calls. |
+| 4:30 AM | **Nightly ledger job** (SmartScoreML). Copies the last 7 days of `Lineups-Actual` and that morning's `Player-Snapshots` inputs into the training ledger, and rebuilds each actual starting goalie's season-to-date line from the goalie box scores. No NHL calls. |
 | Right after | **Nightly features job** (SmartScoreML). Reads the ledger and publishes the next slate's ML-Daily-Features. |
 | 10:30 AM | **Daytime refresh.** Picks up the NHL.com and RotoWire morning lineups, injuries and starters named after the morning skate, republishes, kicks ML. This is the only daytime run. |
 | 10:45 AM | **Email.** NotifyUsers sends today's picks to everyone who opted in. |
@@ -102,13 +102,13 @@ The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goa
 
 ## Storage and training data
 
-**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots with per-game box score columns, team stats, goalie snapshots, raw game markers and starting goalies back to 2013. The nightly ledger job pulls it, copies the last week of `Lineups-Actual` in, and pushes back the season files that changed. SmartScore is the only place that reads game results from the NHL. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
+**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots with per-game box score columns, team stats, goalie snapshots, raw game markers and starting goalies (with each goalie's box score line) back to 2013. Training and backtests only use what really happened: the actual lineups and the goalie who actually started, whose season-to-date line the ledger job rebuilds each night. The morning snapshot's inputs, including the projected lineup and goalie, are kept in the ledger as a record, and only the live model scores projections. The nightly ledger job pulls it, copies the last week of `Lineups-Actual` in, and pushes back the season files that changed. SmartScore is the only place that reads game results from the NHL. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
 
-**Models.** Training never runs in the cloud. Run `ml/train_export.py --upload` locally in SmartScoreML. It trains on the ledger and uploads `artifact_<date>_<seed>.joblib` to `ml-artifacts/predict/ml/`. Each picks run loads the newest file there and warns if it's more than 7 days old.
+**Models.** Training never runs in the cloud, and it never uploads. Run `ml/train_export.py` locally in SmartScoreML. It trains on the ledger, saves the run under `data/runs/`, and flags whether the candidate passes the check against the live model (a date-ordered backtest with the site's pick rule). Deploying is a separate step you choose: `ml/deploy_artifact.py <artifact>` uploads `artifact_<date>_<seed>.joblib` to `ml-artifacts/predict/ml/` and the run log to `ml-artifacts/ml/runs/`, and refuses a candidate that failed or skipped the check unless you pass `--force`. Each picks run loads the newest model there and warns if it's more than 7 days old.
 
 **Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. They're moving to `ml-artifacts/nhl/dumps/` (`ml/dump_store.py --push`), and stay in `data/dumps` here until the old ML code is removed.
 
-**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. Seasons from 2021-22 on were backfilled once with `smartscore/scripts/backfill_actual_lineups.py` (dumps first, the NHL only for gaps) and copied in with `ledger_job.py --since`, so training uses real lineups, never projected ones. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
+**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. Seasons from 2021-22 on were backfilled once with `smartscore/scripts/backfill_actual_lineups.py` (dumps first, the NHL only for gaps) and copied in with `ledger_job.py --since`, so training and backtests use real lineups and real starting goalies, never projected ones. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
 
 ## The ML switch and fallback
 
