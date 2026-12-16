@@ -140,3 +140,77 @@ def test_service_skips_on_mock_client():
     ):
         assert service.record_actual_lineups_for_yesterday() is None
         mock_rec.assert_not_called()
+
+
+def _html_report(*players):
+    """A trimmed TOI shift report: a heading row per player, then shift rows."""
+    rows = []
+    for heading, shifts in players:
+        rows.append(f'<tr><td class="playerHeading + border" colspan="8">{heading}</td></tr>')
+        rows.append("<tr><td>Shift #</td><td>Per</td><td>Start</td><td>End</td><td>Duration</td><td>Event</td></tr>")
+        for number, period, start, end in shifts:
+            rows.append(
+                f"<tr><td>{number}</td><td>{period}</td><td>{start} / 20:00</td>"
+                f"<td>{end} / 19:00</td><td>00:40</td><td>&nbsp;</td></tr>"
+            )
+        rows.append("<tr><td>Per</td><td>SHF</td><td>AVG</td><td>TOI</td><td>EV TOT</td><td>PP TOT</td></tr>")
+    return "<html><body><table>" + "".join(rows) + "</table></body></html>"
+
+
+def test_parse_html_shifts_maps_sweaters_and_periods():
+    html = _html_report(
+        ("19 MACEWEN, ZACK", [(1, "1", "2:17", "2:57"), (2, "OT", "0:00", "0:45"), (3, "SO", "0:00", "0:00")]),
+        ("99 UNKNOWN, PLAYER", [(1, "1", "0:00", "0:30")]),
+    )
+    shifts = al.parse_html_shifts(html, 10, {19: 8481111})
+    assert shifts == [
+        {"playerId": 8481111, "teamId": 10, "period": 1, "startTime": "2:17", "endTime": "2:57"},
+        {"playerId": 8481111, "teamId": 10, "period": 4, "startTime": "0:00", "endTime": "0:45"},
+    ]
+
+
+def _box_with_sweaters():
+    box = _boxscore()
+    box["homeTeam"]["id"], box["awayTeam"]["id"] = 10, 8
+    for side in ("homeTeam", "awayTeam"):
+        for group in box["playerByGameStats"][side].values():
+            for player in group:
+                player["sweaterNumber"] = player["playerId"]
+    return box
+
+
+@patch("actual_lineups.fetch_shiftcharts", return_value=[])
+@patch("actual_lineups.requests.get")
+def test_fetch_shifts_falls_back_to_html_reports(mock_get, _json):
+    mock_get.return_value = MagicMock(text=_html_report(("1 P, ONE", [(1, "1", "0:00", "0:40")])))
+    shifts = al.fetch_shifts(2026020300, _box_with_sweaters())
+    urls = [c.args[0] for c in mock_get.call_args_list]
+    assert urls == [
+        "https://www.nhl.com/scores/htmlreports/20262027/TH020300.HTM",
+        "https://www.nhl.com/scores/htmlreports/20262027/TV020300.HTM",
+    ]
+    # sweater 1 dresses for the home team only; the away report has no match
+    assert shifts == [{"playerId": 1, "teamId": 10, "period": 1, "startTime": "0:00", "endTime": "0:40"}]
+
+
+@patch("actual_lineups.fetch_shiftcharts", return_value=[{"playerId": 1}])
+@patch("actual_lineups.requests.get")
+def test_fetch_shifts_prefers_the_json_feed(mock_get, _json):
+    assert al.fetch_shifts(GAME, _boxscore()) == [{"playerId": 1}]
+    mock_get.assert_not_called()
+
+
+@patch("actual_lineups.fetch_shiftcharts", return_value=[])
+@patch("actual_lineups.requests.get", side_effect=al.requests.ConnectionError("down"))
+def test_fetch_shifts_empty_when_both_sources_fail(_get, _json):
+    assert al.fetch_shifts(GAME, _boxscore()) == []
+
+
+@patch("actual_lineups.SUPABASE_ADMIN_CLIENT")
+def test_stored_game_ids_pages_past_the_row_cap(mock_client):
+    query = mock_client.table.return_value.select.return_value.in_.return_value.eq.return_value
+    query = query.not_.is_.return_value.order.return_value.order.return_value
+    full = [{"game_id": GAME + i % 7} for i in range(al.PAGE_SIZE)]
+    query.range.return_value.execute.side_effect = [MagicMock(data=full), MagicMock(data=[{"game_id": GAME + 50}])]
+    assert al.stored_game_ids([DAY]) == {GAME + i for i in range(7)} | {GAME + 50}
+    assert query.range.call_args_list[1].args == (al.PAGE_SIZE, 2 * al.PAGE_SIZE - 1)

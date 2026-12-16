@@ -7,7 +7,10 @@ the starter feeds). This module stores the answer key next to it, in
 ``Lineups-Actual-{ENV}``, one row per player per completed game:
 
 * skaters: F1-F4 / D1-D3 and PP1/PP2 rebuilt from the NHL shift chart by
-  :func:`shift_lineups.reconstruct_game` (``lineup_status`` ACTUAL);
+  :func:`shift_lineups.reconstruct_game` (``lineup_status`` ACTUAL). The
+  shift chart comes from the stats API's JSON feed; when that is empty (the
+  feed returned nothing for Oct 22 - Dec 7 2026 and for 57 games in
+  2024-25) it is read from the NHL's HTML TOI shift reports instead;
 * goalies: the box score's ``starter`` flag (the goalie with the most ice
   time stands in when a payload carries no flag for a team);
 * everyone: the box score line (goals, assists, points, shots, power play
@@ -17,15 +20,18 @@ the starter feeds). This module stores the answer key next to it, in
   NHL.
 
 It runs from the morning Backfill step and looks back
-:data:`LOOKBACK_DAYS` days, skipping games already stored, so a shift chart
-the NHL publishes late is picked up the next morning. Every failure is
+:data:`LOOKBACK_DAYS` days, skipping games already stored with their lines,
+so a game whose shift chart is missing from both sources is tried again
+every morning for two weeks. Every failure is
 logged and swallowed: lineups must never block the scored backfill.
 """
 
 import datetime
 from typing import Dict, Iterable, List, Optional, Set
 
+import requests
 from aws_lambda_powertools import Logger
+from bs4 import BeautifulSoup
 from smartscore_info_client.utility import exponential_backoff_request
 
 from config import ENV, SUPABASE_ADMIN_CLIENT
@@ -37,15 +43,22 @@ ACTUAL_LINEUPS_TABLE = f"Lineups-Actual-{ENV}"
 
 BOXSCORE_URL = "https://api-web.nhle.com/v1/gamecenter/{game_id}/boxscore"
 SHIFTCHARTS_URL = "https://api.nhle.com/stats/rest/en/shiftcharts?cayenneExp=gameId={game_id}"
+#: The TOI shift report: TH = home team, TV = visitors.
+HTML_SHIFTS_URL = "https://www.nhl.com/scores/htmlreports/{season}/T{side}{number}.HTM"
+HTML_TIMEOUT = 20
+#: Shift # / Per / Start / End / Duration / Event.
+HTML_SHIFT_CELLS = 6
 
 #: Completed-game states (the score feed's gameState).
 TERMINAL_GAME_STATES = {"FINAL", "OFF"}
 #: Regular season and playoffs only.
 GAME_TYPES = {2, 3}
 #: How many days back each run re-checks for games still missing a lineup.
-LOOKBACK_DAYS = 3
+#: Each day costs one score feed request; complete games are skipped.
+LOOKBACK_DAYS = 14
 
 UPSERT_BATCH = 500
+PAGE_SIZE = 1000
 
 
 def _toi_minutes(toi) -> Optional[float]:
@@ -62,6 +75,76 @@ def fetch_boxscore(game_id) -> Dict:
 def fetch_shiftcharts(game_id) -> List[Dict]:
     payload = exponential_backoff_request(SHIFTCHARTS_URL.format(game_id=game_id)) or {}
     return payload.get("data") or []
+
+
+def _html_period(text: str) -> Optional[int]:
+    text = text.strip().upper()
+    if text.isdigit():
+        return int(text)
+    return 4 if text == "OT" else None
+
+
+def parse_html_shifts(html: str, team_id, sweaters: Dict[int, int]) -> List[Dict]:
+    """One team's TOI shift report -> shift chart records.
+
+    Each player block opens with a ``playerHeading`` cell (``"19 MACEWEN,
+    ZACK"``) and lists shifts as Shift # / Per / Start / End / Duration /
+    Event, with times as ``"elapsed / remaining"``. Players are matched to
+    ids by sweater number; an unknown number is dropped."""
+    shifts = []
+    player_id = None
+    for row in BeautifulSoup(html, "html.parser").find_all("tr"):
+        cells = row.find_all("td", recursive=False)
+        if len(cells) == 1 and "playerHeading" in (cells[0].get("class") or []):
+            number = cells[0].get_text(" ", strip=True).split(" ", 1)[0]
+            player_id = sweaters.get(int(number)) if number.isdigit() else None
+            continue
+        if player_id is None or len(cells) != HTML_SHIFT_CELLS:
+            continue
+        texts = [cell.get_text(" ", strip=True) for cell in cells]
+        period = _html_period(texts[1])
+        if not texts[0].isdigit() or period is None:
+            continue
+        shifts.append(
+            {
+                "playerId": player_id,
+                "teamId": team_id,
+                "period": period,
+                "startTime": texts[2].split("/")[0].strip(),
+                "endTime": texts[3].split("/")[0].strip(),
+            }
+        )
+    return shifts
+
+
+def fetch_html_shifts(game_id, boxscore: Dict) -> List[Dict]:
+    """Both teams' shifts from the HTML TOI reports. Empty on any failure."""
+    game = str(game_id)
+    season = f"{game[:4]}{int(game[:4]) + 1}"
+    stats = boxscore.get("playerByGameStats") or {}
+    shifts = []
+    for side, code in (("homeTeam", "H"), ("awayTeam", "V")):
+        team = boxscore.get(side) or {}
+        sweaters = {
+            int(p["sweaterNumber"]): int(p["playerId"])
+            for group in ("forwards", "defense", "goalies")
+            for p in (stats.get(side) or {}).get(group) or []
+            if p.get("sweaterNumber") is not None and p.get("playerId")
+        }
+        url = HTML_SHIFTS_URL.format(season=season, side=code, number=game[4:])
+        try:
+            response = requests.get(url, timeout=HTML_TIMEOUT)
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            logger.warning(f"Actual lineups: HTML shift report {url} failed: {exc}")
+            return []
+        shifts.extend(parse_html_shifts(response.text, team.get("id") or side, sweaters))
+    return shifts
+
+
+def fetch_shifts(game_id, boxscore: Dict) -> List[Dict]:
+    """The JSON shift chart, or the HTML reports when the feed is empty."""
+    return fetch_shiftcharts(game_id) or fetch_html_shifts(game_id, boxscore)
 
 
 def _boxscore_players(boxscore: Dict) -> List[Dict]:
@@ -176,22 +259,33 @@ def build_rows(date: str, game_id: int, boxscore: Dict, shifts: List[Dict]) -> L
 
 
 def stored_game_ids(dates: Iterable[str]) -> Set[int]:
-    """Games that are fully stored: a skater with a unit and a stat line.
-    A game stored before the stat columns existed is fetched once more."""
+    """Games that are fully stored: a first-line skater with a stat line.
+    A game stored before the stat columns existed is fetched once more.
+
+    Paged: PostgREST returns at most 1,000 rows a request, and a two-week
+    window holds more first-line rows than that."""
     dates = list(dates)
     if not dates:
         return set()
-    rows = (
-        SUPABASE_ADMIN_CLIENT.table(ACTUAL_LINEUPS_TABLE)
-        .select("game_id")
-        .in_("date", dates)
-        .not_.is_("lineup_unit", "null")
-        .not_.is_("goals", "null")
-        .execute()
-        .data
-        or []
-    )
-    return {int(row["game_id"]) for row in rows}
+    games, offset = set(), 0
+    while True:
+        page = (
+            SUPABASE_ADMIN_CLIENT.table(ACTUAL_LINEUPS_TABLE)
+            .select("game_id")
+            .in_("date", dates)
+            .eq("lineup_unit", "F1")
+            .not_.is_("goals", "null")
+            .order("game_id")
+            .order("player_id")
+            .range(offset, offset + PAGE_SIZE - 1)
+            .execute()
+            .data
+            or []
+        )
+        games.update(int(row["game_id"]) for row in page)
+        if len(page) < PAGE_SIZE:
+            return games
+        offset += PAGE_SIZE
 
 
 def upsert_rows(rows: List[Dict]) -> int:
@@ -234,12 +328,14 @@ def record_actual_lineups(nhl_client, yesterday: str, lookback_days: int = LOOKB
             continue
         for game_id in game_ids:
             try:
-                rows = build_rows(date, game_id, fetch_boxscore(game_id), fetch_shiftcharts(game_id))
+                boxscore = fetch_boxscore(game_id)
+                rows = build_rows(date, game_id, boxscore, fetch_shifts(game_id, boxscore))
                 if not rows:
                     continue
                 if not any(row["lineup_unit"] for row in rows):
-                    # Goalie starters still land; the skater units are
-                    # retried tomorrow while the date is in the window.
+                    # Neither shift source had the game. Goalie starters
+                    # still land; the skater units are retried each
+                    # morning while the date is in the window.
                     summary["no_shifts"] += 1
                 summary["rows"] += upsert_rows(rows)
                 summary["games"] += 1

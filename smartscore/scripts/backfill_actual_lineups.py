@@ -13,7 +13,8 @@ Two sources:
   Its ``boxscores_raw`` holds each game's normalised box score, ``shifts`` the
   shift chart, and ``player_games`` the goalie game logs (shots against,
   saves, goals against, games started) the normalised box score lacks. A game
-  the dump has no shift chart (or no box score) for is fetched from the NHL.
+  the dump has no shift chart for is fetched from the NHL (JSON feed, then
+  the HTML TOI reports, as the daily step does).
 * ``--from/--to`` (api): dates past the dumps (the current season up to the
   day the daily step started) are read from the NHL like the daily step does.
 
@@ -119,6 +120,7 @@ def nhl_boxscore(records: List[Dict], goalie_logs: Dict[int, sqlite3.Row]) -> Di
         player = {
             "playerId": record["player_id"],
             "name": {"default": record.get("name")},
+            "sweaterNumber": record.get("sweater_number"),
             "position": record.get("position"),
             "toi": record.get("toi"),
             "pim": record.get("pim"),
@@ -190,7 +192,7 @@ def backfill_season(season: str, nhl: Throttled, dates=None, dry=False) -> Dict[
         try:
             shifts = dump_shifts
             if not shifts:
-                shifts = nhl(actual_lineups.fetch_shiftcharts, game_id)
+                shifts = nhl(actual_lineups.fetch_shifts, game_id, boxscore)
                 summary["api_shifts"] += 1
             rows = actual_lineups.build_rows(date, game_id, boxscore, shifts)
             if not any(row["lineup_unit"] for row in rows):
@@ -228,7 +230,7 @@ def backfill_dates(nhl_client, nhl: Throttled, start: str, end: str, dry=False) 
                 continue
             try:
                 boxscore = nhl(actual_lineups.fetch_boxscore, game_id)
-                shifts = nhl(actual_lineups.fetch_shiftcharts, game_id)
+                shifts = nhl(actual_lineups.fetch_shifts, game_id, boxscore)
                 rows = actual_lineups.build_rows(date, game_id, boxscore, shifts)
                 if not rows:
                     continue
