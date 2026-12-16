@@ -143,8 +143,21 @@ def fetch_html_shifts(game_id, boxscore: Dict) -> List[Dict]:
 
 
 def fetch_shifts(game_id, boxscore: Dict) -> List[Dict]:
-    """The JSON shift chart, or the HTML reports when the feed is empty."""
-    return fetch_shiftcharts(game_id) or fetch_html_shifts(game_id, boxscore)
+    """The JSON shift chart, or the HTML reports when the feed is empty.
+
+    The feed has served another game's shifts mixed in (2025020565 carried
+    four teams), which breaks the line clustering, so shifts of clubs not
+    in the box score are dropped first. If either club is left with no
+    shifts, the HTML reports are used instead."""
+    teams = {(boxscore.get(side) or {}).get("id") for side in ("homeTeam", "awayTeam")} - {None}
+    shifts = fetch_shiftcharts(game_id)
+    if len(teams) == 2:  # noqa: PLR2004 - home and away
+        shifts = [shift for shift in shifts if shift.get("teamId") in teams]
+        if {shift.get("teamId") for shift in shifts} != teams:
+            # a club with no shifts left means the feed is wrong for this
+            # game; the HTML reports are matched by sweater number instead
+            shifts = []
+    return shifts or fetch_html_shifts(game_id, boxscore)
 
 
 def _boxscore_players(boxscore: Dict) -> List[Dict]:
