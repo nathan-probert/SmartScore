@@ -12,7 +12,8 @@ Two sources:
 * ``--seasons`` (dumps): the committed raw NHL store, data/dumps/<season>.sql.gz.
   Its ``boxscores_raw`` holds each game's normalised box score, ``shifts`` the
   shift chart, and ``player_games`` the goalie game logs (shots against,
-  saves, goals against, games started) the normalised box score lacks. A game
+  saves, goals against, decision, games started) the normalised box score
+  lacks. A game
   the dump has no shift chart for is fetched from the NHL (JSON feed, then
   the HTML TOI reports, as the daily step does).
 * ``--from/--to`` (api): dates past the dumps (the current season up to the
@@ -102,6 +103,7 @@ def _goalie_line(record: Dict, log: Optional[sqlite3.Row]) -> Dict:
             "shotsAgainst": log["shots_against"],
             "saves": log["saves"],
             "goalsAgainst": log["goals_against"],
+            "decision": log["decision"] if "decision" in log.keys() else None,
             "starter": bool(log["games_started"]),
         }
     if not played:

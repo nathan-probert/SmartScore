@@ -56,10 +56,10 @@ def _dump(tmp_path):
         "INSERT INTO boxscores_raw (game_id, season, payload) VALUES (2024010001, '20242025', '[]');",
         "INSERT INTO shifts (game_id, season, player_id, team_id, period, shift_number, start_time, end_time) "
         f"VALUES ({GAME}, '20242025', 1, 7, 1, 1, '00:00', '01:00');",
-        "INSERT INTO player_games (player_id, game_id, position, shots_against, saves, goals_against, games_started) "
-        f"VALUES (30, {GAME}, 'G', 22, 19, 3, 1);",
-        "INSERT INTO player_games (player_id, game_id, position, shots_against, saves, goals_against, games_started) "
-        f"VALUES (40, {GAME}, 'G', 30, 29, 1, 1);",
+        "INSERT INTO player_games (player_id, game_id, position, shots_against, saves, goals_against, decision, "
+        f"games_started) VALUES (30, {GAME}, 'G', 22, 19, 3, 'L', 1);",
+        "INSERT INTO player_games (player_id, game_id, position, shots_against, saves, goals_against, decision, "
+        f"games_started) VALUES (40, {GAME}, 'G', 30, 29, 1, 'W', 1);",
         "INSERT INTO schedule_raw (season, payload) VALUES ('20242025', '[]');",
         "COMMIT;",
     ]
@@ -88,6 +88,7 @@ def test_goalies_take_the_game_log_and_backups_read_zero(tmp_path):
     rows = {r["player_id"]: r for r in al.build_rows(DAY, GAME, box, shifts)}
     assert rows[30]["started"] is True and rows[30]["shots_against"] == 22 and rows[30]["saves"] == 19
     assert rows[31]["started"] is False and rows[31]["shots_against"] == 0 and rows[31]["goals_against"] == 0
+    assert rows[30]["decision"] == "L" and rows[31]["decision"] is None
     assert rows[30]["goals"] is None  # the live goalie line has no goals field
     assert rows[1]["goals"] == 1 and rows[1]["opponent_abbrev"] == "NJD"
 

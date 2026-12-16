@@ -197,7 +197,11 @@ SKATER_STATS = {
     "pim": "pim",
 }
 GOALIE_STATS = {"shotsAgainst": "shots_against", "saves": "saves", "goalsAgainst": "goals_against"}
-STAT_COLUMNS = tuple(SKATER_STATS.values()) + tuple(GOALIE_STATS.values())
+#: The goalie of record's decision: W, L or O (an overtime or shootout loss),
+#: NULL for a goalie without one. SmartScoreML rebuilds the actual starter's
+#: season record (W-L-OTL) from it.
+DECISIONS = ("W", "L", "O")
+STAT_COLUMNS = tuple(SKATER_STATS.values()) + tuple(GOALIE_STATS.values()) + ("decision",)
 
 
 def _int_or_none(value) -> Optional[int]:
@@ -218,6 +222,8 @@ def _stat_line(player: Dict, is_goalie: bool) -> Dict[str, Optional[int]]:
         line["goals"] = _int_or_none(player.get("goals"))
         line["assists"] = _int_or_none(player.get("assists"))
         line["pim"] = _int_or_none(player.get("pim"))
+        decision = player.get("decision")
+        line["decision"] = decision if decision in DECISIONS else None
     else:
         for field, column in SKATER_STATS.items():
             line[column] = _int_or_none(player.get(field)) or 0
@@ -271,34 +277,31 @@ def build_rows(date: str, game_id: int, boxscore: Dict, shifts: List[Dict]) -> L
     return rows
 
 
-def stored_game_ids(dates: Iterable[str]) -> Set[int]:
-    """Games that are fully stored: a first-line skater with a stat line.
-    A game stored before the stat columns existed is fetched once more.
-
-    Paged: PostgREST returns at most 1,000 rows a request, and a two-week
-    window holds more first-line rows than that."""
-    dates = list(dates)
-    if not dates:
-        return set()
+def _game_ids(dates: List[str], first_line_stats: bool) -> Set[int]:
+    """Game ids with a matching row on ``dates``, paged: PostgREST returns at
+    most 1,000 rows a request, and a two-week window holds more than that."""
     games, offset = set(), 0
     while True:
-        page = (
-            SUPABASE_ADMIN_CLIENT.table(ACTUAL_LINEUPS_TABLE)
-            .select("game_id")
-            .in_("date", dates)
-            .eq("lineup_unit", "F1")
-            .not_.is_("goals", "null")
-            .order("game_id")
-            .order("player_id")
-            .range(offset, offset + PAGE_SIZE - 1)
-            .execute()
-            .data
-            or []
-        )
+        query = SUPABASE_ADMIN_CLIENT.table(ACTUAL_LINEUPS_TABLE).select("game_id").in_("date", dates)
+        if first_line_stats:
+            query = query.eq("lineup_unit", "F1").not_.is_("goals", "null")
+        else:
+            query = query.eq("position", "G").not_.is_("decision", "null")
+        page = query.order("game_id").order("player_id").range(offset, offset + PAGE_SIZE - 1).execute().data or []
         games.update(int(row["game_id"]) for row in page)
         if len(page) < PAGE_SIZE:
             return games
         offset += PAGE_SIZE
+
+
+def stored_game_ids(dates: Iterable[str]) -> Set[int]:
+    """Games that are fully stored: a first-line skater with a stat line and
+    a goalie with a decision. A game stored before those columns existed is
+    fetched once more."""
+    dates = list(dates)
+    if not dates:
+        return set()
+    return _game_ids(dates, first_line_stats=True) & _game_ids(dates, first_line_stats=False)
 
 
 def upsert_rows(rows: List[Dict]) -> int:
