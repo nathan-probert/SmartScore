@@ -34,7 +34,7 @@ def _boxscore(goalie_flags=(True, False, None, None)):
                 "defense": [player(2, "D", "22:30")],
                 "goalies": [
                     {**player(30, "G", "12:00", goalie_flags[0]), "shotsAgainst": 9, "saves": 6, "goalsAgainst": 3},
-                    player(31, "G", "48:00", goalie_flags[1]),
+                    {**player(31, "G", "48:00", goalie_flags[1]), "decision": "W"},
                 ],
             },
             "awayTeam": {
@@ -87,6 +87,8 @@ def test_build_rows_carry_the_box_score_line(_mock):
     assert (rows[30]["shots_against"], rows[30]["saves"], rows[30]["goals_against"]) == (9, 6, 3)
     assert rows[30]["shots"] is None and rows[30]["points"] is None
     assert rows[31]["saves"] is None
+    # only the goalie of record carries a decision; skaters never do
+    assert rows[31]["decision"] == "W" and rows[30]["decision"] is None and rows[1]["decision"] is None
 
 
 def test_build_rows_without_shift_chart_keeps_goalies():
@@ -208,12 +210,18 @@ def test_fetch_shifts_empty_when_both_sources_fail(_get, _json):
 
 @patch("actual_lineups.SUPABASE_ADMIN_CLIENT")
 def test_stored_game_ids_pages_past_the_row_cap(mock_client):
-    query = mock_client.table.return_value.select.return_value.in_.return_value.eq.return_value
-    query = query.not_.is_.return_value.order.return_value.order.return_value
+    eq = mock_client.table.return_value.select.return_value.in_.return_value.eq
+    skaters = eq.return_value.not_.is_.return_value.order.return_value.order.return_value
     full = [{"game_id": GAME + i % 7} for i in range(al.PAGE_SIZE)]
-    query.range.return_value.execute.side_effect = [MagicMock(data=full), MagicMock(data=[{"game_id": GAME + 50}])]
-    assert al.stored_game_ids([DAY]) == {GAME + i for i in range(7)} | {GAME + 50}
-    assert query.range.call_args_list[1].args == (al.PAGE_SIZE, 2 * al.PAGE_SIZE - 1)
+    skaters.range.return_value.execute.side_effect = [
+        MagicMock(data=full),
+        MagicMock(data=[{"game_id": GAME + 50}]),
+        # goalie decisions: every game but GAME + 3 has one
+        MagicMock(data=[{"game_id": GAME + i} for i in (0, 1, 2, 4, 5, 6, 50)]),
+    ]
+    assert al.stored_game_ids([DAY]) == {GAME + i for i in (0, 1, 2, 4, 5, 6)} | {GAME + 50}
+    assert skaters.range.call_args_list[1].args == (al.PAGE_SIZE, 2 * al.PAGE_SIZE - 1)
+    assert [c.args for c in eq.call_args_list] == [("lineup_unit", "F1")] * 2 + [("position", "G")]
 
 
 @patch(
