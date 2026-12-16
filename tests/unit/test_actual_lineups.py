@@ -214,3 +214,14 @@ def test_stored_game_ids_pages_past_the_row_cap(mock_client):
     query.range.return_value.execute.side_effect = [MagicMock(data=full), MagicMock(data=[{"game_id": GAME + 50}])]
     assert al.stored_game_ids([DAY]) == {GAME + i for i in range(7)} | {GAME + 50}
     assert query.range.call_args_list[1].args == (al.PAGE_SIZE, 2 * al.PAGE_SIZE - 1)
+
+
+@patch(
+    "actual_lineups.fetch_shiftcharts",
+    return_value=[{"playerId": 1, "teamId": 10}, {"playerId": 5, "teamId": 54}, {"playerId": 2, "teamId": 8}],
+)
+@patch("actual_lineups.requests.get")
+def test_fetch_shifts_drops_other_games_shifts(mock_get, _json):
+    shifts = al.fetch_shifts(GAME, _box_with_sweaters())
+    assert [s["playerId"] for s in shifts] == [1, 2]
+    mock_get.assert_not_called()
