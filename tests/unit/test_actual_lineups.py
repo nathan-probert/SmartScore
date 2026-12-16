@@ -225,3 +225,11 @@ def test_fetch_shifts_drops_other_games_shifts(mock_get, _json):
     shifts = al.fetch_shifts(GAME, _box_with_sweaters())
     assert [s["playerId"] for s in shifts] == [1, 2]
     mock_get.assert_not_called()
+
+
+@patch("actual_lineups.fetch_shiftcharts", return_value=[{"playerId": 1, "teamId": 10}, {"playerId": 5, "teamId": 54}])
+@patch("actual_lineups.requests.get")
+def test_fetch_shifts_uses_html_when_a_club_has_no_shifts(mock_get, _json):
+    mock_get.return_value = MagicMock(text=_html_report(("1 P, ONE", [(1, "1", "0:00", "0:40")])))
+    al.fetch_shifts(2026020300, _box_with_sweaters())
+    assert mock_get.call_count == 2
