@@ -25,9 +25,10 @@ flowchart LR
   end
 
   subgraph AWS[AWS - this repo]
-    EB[EventBridge timers<br/>3 AM + 10:30 AM runs, 10:45 email,<br/>plus a run after each game start]
+    EB[EventBridge timers<br/>4 AM run, lineup watcher every 15 min,<br/>plus a run after each game start]
+    WATCH[LineupWatch<br/>NHL.com lines posted?<br/>refresh, then lock picks]
     PIPE["PlayerProcessingPipeline<br/>1 Backfill yesterday*<br/>2 Teams, players, schedule<br/>3 Injuries, goalies, lineups<br/>4 Tims groups<br/>5 Save snapshots<br/>6 Update history*<br/>7 Publish today's list<br/>8 Kick the ML job<br/>(* first run of the day)"]
-    NOTIFY[NotifyUsers<br/>10:45 AM ET]
+    NOTIFY[NotifyUsers<br/>20 min after the lock]
   end
 
   subgraph SB[Supabase]
@@ -47,7 +48,9 @@ flowchart LR
   RW --> PIPE
   TIMS --> PIPE
   EB -->|starts| PIPE
-  EB -->|starts| NOTIFY
+  EB -->|ticks| WATCH
+  WATCH -->|starts| PIPE
+  WATCH -->|"schedules at lock"| NOTIFY
   PIPE -->|writes| PG
   PIPE -->|"kick (repository_dispatch)"| ML
   PG -->|"Lineups-Actual: box scores + lineups"| ML
@@ -61,7 +64,7 @@ flowchart LR
   ST -->|"pulls ledger"| DEV
 ```
 
-The pipeline runs at 3 AM and 10:30 AM ET, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update.
+The pipeline runs at 4 AM ET, whenever the lineup watcher sees new NHL.com lines, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update. The day's picks are locked (saved to Historic-Picks and emailed) once the lines are in.
 
 ## A day in the system
 
@@ -69,12 +72,13 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 
 | Time (ET) | What happens |
 |---|---|
-| 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
-| Right after | **Ledger and features** (SmartScoreML). The 3 AM kick is the first of the day, so the picks job finds no features for today. It first copies the last 7 days of `Lineups-Actual` and the `Player-Snapshots` inputs into the training ledger, rebuilds each actual starting goalie's season-to-date line from the goalie box scores, and publishes today's ML-Daily-Features, then scores the picks. No NHL calls. `nightly.yml` runs the same two steps by hand, for backfills. |
-| 10:30 AM | **Daytime refresh.** Picks up the NHL.com and RotoWire morning lineups, injuries and starters named after the morning skate, republishes, kicks ML. This is the only daytime run. |
-| 10:45 AM | **Email.** NotifyUsers sends today's picks to everyone who opted in. |
+| 4:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
+| Right after | **Ledger and features** (SmartScoreML). The 4 AM kick is the first of the day, so the picks job finds no features for today. It first copies the last 7 days of `Lineups-Actual` and the `Player-Snapshots` inputs into the training ledger, rebuilds each actual starting goalie's season-to-date line from the goalie box scores, and publishes today's ML-Daily-Features, then scores the picks. No NHL calls. `nightly.yml` runs the same two steps by hand, for backfills. |
+| 10 AM to first puck drop, every 15 min | **Lineup watcher** (`LineupWatch`). Checks the NHL.com projections article, which usually goes up between 2 and 4 PM, against today's schedule. When it covers more games, it starts a pipeline run so the site's picks use the new lines. |
+| Lock | **Picks lock** once the article covers every game, or 30 to 45 min before the first puck drop at the latest (then the picks use whatever lines exist, plus the ML last-game fallback). The watcher starts one more pipeline run, whose ML kick is `final`, and schedules the email. Its state lives in the SSM parameter `/smartscore/{ENV}/lineup_watch`. |
+| Lock + 20 min | **Email.** NotifyUsers sends the locked picks to everyone who opted in (a one-off `SendPicksEmailAt_*` rule). |
 | 5 min after each game start | **Game-start run.** Refreshes the Tims groups as games lock (the last one clears them), kicks ML. These rules are created each morning by the first run. |
-| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model, writes the ML score into Picks and today's top 3 into Historic-Picks. If the slate has no features yet, it runs the ledger and features steps first. |
+| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model and writes the ML score into Picks. Only a `final` run (one that started after the lock) writes today's top 3 into Historic-Picks, once per date. If the slate has no features yet, it runs the ledger and features steps first. |
 | All day | **Website.** Reads Picks, Historic-Picks, Metrics and Schedule straight from Supabase. There's no API server in between. |
 
 ## Supabase tables
@@ -157,7 +161,7 @@ FEATURE_SEND_EMAILS=false
 
 ### Run types
 
-The `first_run` at 3:00 AM ET and every later `normal_run` (the 10:30 AM ET refresh and each game-start run) re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. The game-start runs are created by `schedule_run` in `smartscore/utility.py` as `TriggerStateMachineAt_*` rules, 5 minutes after each distinct start time; the last one of the day is the `last_run`.
+The `first_run` at 4:00 AM ET and every later `normal_run` (each lineup-watcher run and each game-start run) re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. The game-start runs are created by `schedule_run` in `smartscore/utility.py` as `TriggerStateMachineAt_*` rules, 5 minutes after each distinct start time; the last one of the day is the `last_run`.
 
 ```
 first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb -> KickMLPicks

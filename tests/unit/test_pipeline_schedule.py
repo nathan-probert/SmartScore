@@ -1,11 +1,12 @@
 """Guards on the daily schedule and the pipeline's data ordering.
 
-The deterministic 08:00 UTC execution does yesterday's work and builds the
-day's list. The single 15:30 UTC refresh picks up the NHL.com projections
-article, the RotoWire goalie/injury tables and confirmed starters right
-before the 15:45 UTC email. These assertions fail if a rule drifts to the
-wrong hour, if the refresh ever passes ``last_game``, or if
-predictions/archiving move back ahead of the lineup fetch.
+The deterministic 09:00 UTC execution does yesterday's work and builds the
+day's list. From then on the lineup watcher (every 15 minutes, 15:00-03:45
+UTC) refreshes the picks as the NHL.com article covers more games, and locks
+them (final run + email) once it covers them all or the first puck drop is
+near. These assertions fail if a rule drifts to the wrong hour, if a fixed
+daytime refresh or email cron comes back, or if predictions/archiving move
+back ahead of the lineup fetch.
 """
 
 import json
@@ -65,56 +66,57 @@ def _target_state_machines(logical_id: str) -> list[str]:
     return [name for name in ("PlayerProcessingPipeline", "NotifyUsers") if f"stateMachine:{name}-" in arns]
 
 
-def test_deterministic_phase_stays_at_0800_utc():
+def test_deterministic_phase_stays_at_0900_utc():
     rule = _rule("DailyStepFunctionTrigger")
 
-    assert rule["ScheduleExpression"] == "cron(0 8 * * ? *)"
+    assert rule["ScheduleExpression"] == "cron(0 9 * * ? *)"
     assert _target_state_machines("DailyStepFunctionTrigger") == ["PlayerProcessingPipeline"]
 
 
-def test_one_daytime_refresh_runs_before_the_email_as_normal_run():
-    rule = _rule("ConfirmationStepFunctionTrigger")
+def test_lineup_watcher_ticks_every_15_minutes_from_10am_et():
+    rule = _rule("LineupWatchTrigger")
 
-    # 15:30 UTC = 10:30 EST / 11:30 EDT.
-    assert rule["ScheduleExpression"] == "cron(30 15 * * ? *)"
+    assert rule["ScheduleExpression"] == "cron(0/15 0-3,15-23 * * ? *)"
     assert rule["State"] == "ENABLED"
-    assert _target_state_machines("ConfirmationStepFunctionTrigger") == ["PlayerProcessingPipeline"]
-
-    targets = rule["Targets"]
-    assert len(targets) == 1
-    assert json.loads(targets[0]["Input"]) == {"source": "eventBridge"}
-    assert "last_game" not in targets[0]["Input"]
+    assert json.dumps(rule["Targets"]).count("LineupWatchFunction") == 1
+    permission = TEMPLATE["Resources"]["LineupWatchInvokePermission"]["Properties"]
+    assert permission["Principal"] == "events.amazonaws.com"
 
 
 @pytest.mark.parametrize(
     "logical_id",
-    ["ProjectionsStepFunctionTrigger", "LineupRefreshStepFunctionTrigger", "EveningRefreshStepFunctionTrigger"],
+    [
+        "ProjectionsStepFunctionTrigger",
+        "LineupRefreshStepFunctionTrigger",
+        "EveningRefreshStepFunctionTrigger",
+        "ConfirmationStepFunctionTrigger",
+        "DailySendEmailTrigger",
+    ],
 )
-def test_retired_refreshes_stay_gone(logical_id):
-    """The 9:30 AM, 12 PM and 3 PM ET refreshes were cut in Dec 2026."""
+def test_retired_fixed_refreshes_and_email_stay_gone(logical_id):
+    """The fixed daytime refreshes and the 10:45 AM email were replaced by the lineup watcher."""
     assert logical_id not in TEMPLATE["Resources"]
 
 
-def test_only_the_morning_and_daytime_runs_are_fixed_schedules():
-    """Per-game restarts come from schedule_run, not the template."""
+def test_only_the_morning_run_is_a_fixed_pipeline_schedule():
+    """Per-game restarts come from schedule_run and daytime runs from the watcher."""
     pipeline_rules = sorted(
         logical_id
         for logical_id, resource in TEMPLATE["Resources"].items()
         if resource["Type"] == "AWS::Events::Rule"
         and _target_state_machines(logical_id) == ["PlayerProcessingPipeline"]
     )
-    assert pipeline_rules == ["ConfirmationStepFunctionTrigger", "DailyStepFunctionTrigger"]
+    assert pipeline_rules == ["DailyStepFunctionTrigger"]
 
 
-def test_email_runs_after_the_daytime_refresh():
-    rule = _rule("DailySendEmailTrigger")
-
-    # 15:45 UTC = 10:45 EST / 11:45 EDT, 15 minutes after the refresh.
-    assert rule["ScheduleExpression"] == "cron(45 15 * * ? *)"
-    assert _target_state_machines("DailySendEmailTrigger") == ["NotifyUsers"]
-
-    confirmation = _rule("ConfirmationStepFunctionTrigger")["ScheduleExpression"]
-    assert (confirmation, rule["ScheduleExpression"]) == ("cron(30 15 * * ? *)", "cron(45 15 * * ? *)")
+def test_no_fixed_email_schedule():
+    """The watcher schedules the email when the picks lock."""
+    email_rules = [
+        logical_id
+        for logical_id, resource in TEMPLATE["Resources"].items()
+        if resource["Type"] == "AWS::Events::Rule" and _target_state_machines(logical_id) == ["NotifyUsers"]
+    ]
+    assert email_rules == []
 
 
 def test_first_run_fetches_lineups_before_tims():
@@ -160,7 +162,9 @@ def test_kick_ml_picks_is_the_terminal_write_path_consumer():
     kick = pipeline["States"]["KickMLPicks"]
     assert kick["Type"] == "Task"
     assert kick["Resource"].endswith(":function:MLPicksKick-prod")
-    assert kick["Parameters"] == {"date.$": "$.date"}
+    # started: the execution start time, so a run that began after the
+    # day's lock is final (lineup_watch.is_final_kick).
+    assert kick["Parameters"] == {"date.$": "$.date", "started.$": "$$.Execution.StartTime"}
     assert kick["ResultPath"] is None
     assert kick["End"] is True
     assert "Retry" not in kick

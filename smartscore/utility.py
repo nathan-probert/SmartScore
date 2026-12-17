@@ -1,3 +1,4 @@
+import datetime
 import json
 import time
 from datetime import date as _date
@@ -266,12 +267,38 @@ PIPELINE_RESTART_OFFSET_MIN = 5
 Knob: change here only - the '+5 minutes' timedelta the rules always used."""
 
 
+#: Name prefix of the lineup watcher's one-off picks-email rules
+#: (lineup_watch.EMAIL_RULE_PREFIX; kept here to avoid an import cycle).
+EMAIL_RULE_PREFIX = "SendPicksEmailAt_"
+
+
+def _is_expired_one_off_rule(name):
+    """Per-game restart rules always go; an email rule only once its time has passed.
+
+    schedule_run recreates the per-game rules every morning. A picks-email
+    rule put by the lineup watcher may still be pending, so it is kept until
+    its ``YYYYMMDDHHMM`` (UTC) is in the past.
+    """
+    if not name.endswith(f"-{ENV}"):
+        return False
+    if name.startswith("TriggerStateMachineAt_"):
+        return True
+    if name.startswith(EMAIL_RULE_PREFIX):
+        stamp = name[len(EMAIL_RULE_PREFIX) : -len(f"-{ENV}")]
+        try:
+            fires = datetime.datetime.strptime(stamp, "%Y%m%d%H%M").replace(tzinfo=datetime.timezone.utc)
+        except ValueError:
+            return False
+        return fires < datetime.datetime.now(datetime.timezone.utc)
+    return False
+
+
 def delete_expired_rules():
     client = boto3.client("events")
     response = client.list_rules()
 
     for rule in response.get("Rules", []):
-        if rule["Name"].startswith("TriggerStateMachineAt_") and rule["Name"].endswith(f"-{ENV}"):
+        if _is_expired_one_off_rule(rule["Name"]):
             targets = client.list_targets_by_rule(Rule=rule["Name"]).get("Targets", [])
             if targets:
                 target_ids = [target["Id"] for target in targets]

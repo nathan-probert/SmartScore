@@ -79,6 +79,16 @@ Resources:
                   - ssm:GetParameter
                   - ssm:GetParameters
                 Resource: "*"
+              # The lineup watcher keeps its daily state in one parameter
+              # and starts pipeline runs itself (lineup_watch.py).
+              - Effect: Allow
+                Action:
+                  - ssm:PutParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/smartscore/${ENV}/lineup_watch"
+              - Effect: Allow
+                Action:
+                  - states:StartExecution
+                Resource: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
 
   # State Machine Execution Role
   StateMachineExecutionRole:
@@ -532,6 +542,35 @@ Resources:
           # removed after the cutover). Comma-separate to kick several repos.
           GITHUB_REPO: "SmartScoreML"
           GITHUB_DISPATCH_TOKEN: !Ref GithubDispatchToken
+          # Picks the lineup watcher's state parameter for this environment
+          # (a kick after the lock is final).
+          ENV: !Ref ENV
+
+  # Lineup watcher: every 15 minutes it checks the NHL.com projections
+  # article against today's slate, starts a pipeline run when more games
+  # are covered, and locks the day's picks (final run + email) once every
+  # game is covered or the first puck drop is under 45 minutes away.
+  LineupWatchFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "LineupWatch-${ENV}"
+      Handler: event_handler.handle_lineup_watch
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Runtime: python3.12
+      # One schedule read and one article fetch with retries.
+      Timeout: 90
+      MemorySize: 256
+      Code:
+        ZipFile: |
+          def lambda_handler(event, context):
+              return {"status": "Lambda function placeholder"}
+      Environment:
+        Variables:
+          ENV: !Ref ENV
+          SUPABASE_URL: !Ref SupabaseUrl
+          SUPABASE_API_KEY: !Ref SupabaseApiKey
+          SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
+          POSTHOG_FEATURE_FLAG_KEY: !Ref PosthogApiKey
 
   # State machine -> Lambda invoke grant. The OLD MLPicksKickFunctionPermission
   # (Principal: events.amazonaws.com, SourceArn scoped to the per-game
@@ -570,51 +609,39 @@ Resources:
                   - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
                   - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:NotifyUsers-${ENV}"
   # EventBridge Rule to trigger the deterministic phase of the daily pipeline
-  # at 8 AM UTC (4 AM EDT / 3 AM EST). EventBridge Rules cron is always UTC;
+  # at 09:00 UTC (4 AM EST / 5 AM EDT). EventBridge Rules cron is always UTC;
   # the ET hour shifts by one across daylight saving.
   DailyStepFunctionTrigger:
     Type: AWS::Events::Rule
     Properties:
-      ScheduleExpression: "cron(0 8 * * ? *)"  # 08:00 UTC = 04:00 EDT / 03:00 EST
+      ScheduleExpression: "cron(0 9 * * ? *)"  # 09:00 UTC = 04:00 EST / 05:00 EDT
       State: ENABLED
       Targets:
         - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
           RoleArn: !GetAtt EventBridgeInvokeRole.Arn
           Id: PlayerProcessingPipelineStateMachineTarget
 
-  # The one daytime refresh: re-runs the projections phase (injuries,
-  # goalies, lineups, Tims, archive, publish) after the NHL.com article and
-  # RotoWire goalie table have their morning updates and starters are named
-  # after the morning skate. It is the last run before the email, and ends
-  # by kicking the ML job so the emailed picks carry fresh ML scores.
-  # CheckCompleted classifies it as a normal_run because the 08:00 UTC run
-  # already published today. Deliberately no "last_game" input, so it can
-  # never be a last_run. The per-game TriggerStateMachineAt_* rules
-  # (schedule_run) still restart the pipeline after each game start to
-  # refresh the Tims groups.
-  ConfirmationStepFunctionTrigger:
+  # The lineup watcher's tick: every 15 minutes from 15:00 to 03:45 UTC
+  # (10 AM to 10:45 PM EST), which spans the earliest matinee and the
+  # latest first puck drop. It replaces the fixed 10:30 AM refresh and the
+  # 10:45 AM email: the email is now scheduled by the watcher when the
+  # day's picks lock.
+  LineupWatchTrigger:
     Type: AWS::Events::Rule
     Properties:
-      ScheduleExpression: "cron(30 15 * * ? *)"  # 15:30 UTC = 10:30 EST / 11:30 EDT
+      ScheduleExpression: "cron(0/15 0-3,15-23 * * ? *)"
       State: ENABLED
       Targets:
-        - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
-          RoleArn: !GetAtt EventBridgeInvokeRole.Arn
-          Id: PlayerProcessingPipelineConfirmationTarget
-          Input: '{"source": "eventBridge"}'
+        - Arn: !GetAtt LineupWatchFunction.Arn
+          Id: LineupWatchTarget
 
-  # Email goes out 15 minutes after the daytime refresh. Both rules are in
-  # UTC, so the gap holds across daylight saving.
-  # 15:45 UTC = 10:45 EST / 11:45 EDT.
-  DailySendEmailTrigger:
-    Type: AWS::Events::Rule
+  LineupWatchInvokePermission:
+    Type: AWS::Lambda::Permission
     Properties:
-      ScheduleExpression: "cron(45 15 * * ? *)"  # 15:45 UTC = 11:45 EDT / 10:45 EST
-      State: ENABLED
-      Targets:
-        - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:NotifyUsers-${ENV}"
-          RoleArn: !GetAtt EventBridgeInvokeRole.Arn
-          Id: NotifyUsersStateMachineTarget
+      FunctionName: !GetAtt LineupWatchFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt LineupWatchTrigger.Arn
 
   # Lambda Log Groups
   GetTeamsLogGroup:
