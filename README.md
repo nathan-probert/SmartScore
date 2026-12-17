@@ -36,8 +36,7 @@ flowchart LR
   end
 
   subgraph GHA[GitHub Actions]
-    LED["SmartScoreML: nightly 4:30 AM ET<br/>1 ledger job: copy games in<br/>2 features job: publish features"]
-    ML["SmartScoreML: ml-picks<br/>picks job on every kick"]
+    ML["SmartScoreML: ml-picks on every kick<br/>first kick of the day: ledger step,<br/>then features step, then picks"]
   end
 
   WEB[Website on Netlify<br/>SmartScore-UI]
@@ -51,9 +50,8 @@ flowchart LR
   EB -->|starts| NOTIFY
   PIPE -->|writes| PG
   PIPE -->|"kick (repository_dispatch)"| ML
-  PG -->|"Lineups-Actual: box scores + lineups"| LED
-  LED <-->|"ledger"| ST
-  LED -->|"ML-Daily-Features"| PG
+  PG -->|"Lineups-Actual: box scores + lineups"| ML
+  ML <-->|"ledger"| ST
   ML <-->|"reads snapshots + features, writes ML score"| PG
   ST -->|"model"| ML
   PG -->|reads| WEB
@@ -72,8 +70,7 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 | Time (ET) | What happens |
 |---|---|
 | 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
-| 4:30 AM | **Nightly ledger job** (SmartScoreML). Copies the last 7 days of `Lineups-Actual` and that morning's `Player-Snapshots` inputs into the training ledger, and rebuilds each actual starting goalie's season-to-date line from the goalie box scores. No NHL calls. |
-| Right after | **Nightly features job** (SmartScoreML). Reads the ledger and publishes the next slate's ML-Daily-Features. |
+| Right after | **Ledger and features** (SmartScoreML). The 3 AM kick is the first of the day, so the picks job finds no features for today. It first copies the last 7 days of `Lineups-Actual` and the `Player-Snapshots` inputs into the training ledger, rebuilds each actual starting goalie's season-to-date line from the goalie box scores, and publishes today's ML-Daily-Features, then scores the picks. No NHL calls. `nightly.yml` runs the same two steps by hand, for backfills. |
 | 10:30 AM | **Daytime refresh.** Picks up the NHL.com and RotoWire morning lineups, injuries and starters named after the morning skate, republishes, kicks ML. This is the only daytime run. |
 | 10:45 AM | **Email.** NotifyUsers sends today's picks to everyone who opted in. |
 | 5 min after each game start | **Game-start run.** Refreshes the Tims groups as games lock (the last one clears them), kicks ML. These rules are created each morning by the first run. |
@@ -100,24 +97,24 @@ The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goa
 
 ## Storage and training data
 
-**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots with per-game box score columns, team stats, goalie snapshots, raw game markers and starting goalies (with each goalie's box score line) back to 2013. Training and backtests only use what really happened: the actual lineups and the goalie who actually started, whose season-to-date line the ledger job rebuilds each night. The morning snapshot's inputs, including the projected lineup and goalie, are kept in the ledger as a record, and only the live model scores projections. The nightly ledger job pulls it, copies the last week of `Lineups-Actual` in, and pushes back the season files that changed. SmartScore is the only place that reads game results from the NHL. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
+**Training history is the ledger:** one gzipped SQLite file per season in `ml-artifacts/ml/ledger/`. It holds player snapshots with per-game box score columns, team stats, goalie snapshots, raw game markers and starting goalies (with each goalie's box score line) back to 2013. Training and backtests only use what really happened: the actual lineups and the goalie who actually started, whose season-to-date line the ledger step rebuilds each morning. The morning snapshot's inputs, including the projected lineup and goalie, are kept in the ledger as a record, and only the live model scores projections. The morning ledger step pulls it, copies the last week of `Lineups-Actual` in, and pushes back the season files that changed. SmartScore is the only place that reads game results from the NHL. To work with it locally, run `uv run python ml/ml_ledger.py pull` in SmartScoreML.
 
 **Models.** Training never runs in the cloud, and it never uploads. Run `ml/train_export.py` locally in SmartScoreML. It trains on the ledger, saves the run under `data/runs/`, and flags whether the candidate passes the check against the live model (a date-ordered backtest with the site's pick rule). Deploying is a separate step you choose: `ml/deploy_artifact.py <artifact>` uploads `artifact_<date>_<seed>.joblib` to `ml-artifacts/predict/ml/` and the run log to `ml-artifacts/ml/runs/`, and refuses a candidate that failed or skipped the check unless you pass `--force`. Each picks run loads the newest model there and warns if it's more than 7 days old.
 
 **Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. All 13 seasons (2013-14 to 2025-26) are in `ml-artifacts/nhl/dumps/` (SmartScoreML's `ml/dump_store.py --pull`, then `--load`). Nothing is kept in git. To rerun `backfill_actual_lineups.py --seasons`, pull them first and pass `--dump-dir`.
 
-**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. Seasons from 2021-22 on were backfilled once with `smartscore/scripts/backfill_actual_lineups.py` (dumps first, the NHL only for gaps) and copied in with `ledger_job.py --since`, so training and backtests use real lineups and real starting goalies, never projected ones. Starting goalies for 2013-14 to 2020-21 were filled once from the dumps' game logs (SmartScoreML's `ml/backfill_goalie_starts.py`), so nearly every training row has its actual starter. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
+**Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the morning ledger step copies them into the ledger for training. Seasons from 2021-22 on were backfilled once with `smartscore/scripts/backfill_actual_lineups.py` (dumps first, the NHL only for gaps) and copied in with `ledger_job.py --since`, so training and backtests use real lineups and real starting goalies, never projected ones. Starting goalies for 2013-14 to 2020-21 were filled once from the dumps' game logs (SmartScoreML's `ml/backfill_goalie_starts.py`), so nearly every training row has its actual starter. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
 
 ## The ML switch
 
-Each kick goes to SmartScoreML (`GITHUB_REPO: "SmartScoreML"` on the `MLPicksKick` Lambda). Its repo variable `ML_PICKS_ACTIVE` is the on/off switch: the scheduled and kicked ML jobs only run while it is `true`. A manual "Run workflow" always runs, whatever the variable says. The old ML copy in this repo was removed in Dec 2026 after the cutover; it is in git history if ever needed.
+Each kick goes to SmartScoreML (`GITHUB_REPO: "SmartScoreML"` on the `MLPicksKick` Lambda). Its repo variable `ML_PICKS_ACTIVE` is the on/off switch: the kicked ML job only runs while it is `true`. A manual "Run workflow" always runs, whatever the variable says. The old ML copy in this repo was removed in Dec 2026 after the cutover; it is in git history if ever needed.
 
 ## Repos and where they run
 
 | Repo | Runs on | What it does |
 |---|---|---|
 | SmartScore (this repo) | AWS Lambdas, Step Functions and EventBridge, deployed by GitHub Actions | The daily pipeline, emails, the ML kick and database migrations. Also keeps the Rust weighted model and its GPU weight search in [`research/weighted_model/`](research/weighted_model/README.md), not run in prod. |
-| [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) | GitHub Actions | All live ML: `nightly.yml` (ledger job, then features job), `ml-picks.yml` (picks job), ledger tools, the training script, tests. |
+| [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) | GitHub Actions | All live ML: `ml-picks.yml` (on each kick; the first of the day also runs the ledger and features steps), `nightly.yml` (the same two steps, manual only, for backfills), ledger tools, the training script, tests. |
 | [SmartScore-UI](https://github.com/nathan-probert/SmartScore-UI) | Netlify (Next.js) | The website and account page. Talks to Supabase directly. |
 | [smartscore-info-client](https://github.com/nathan-probert/smartscore-info-client) | Python package | NHL API client used by this repo. |
 | smartscore-api | Archived | Old Cloudflare Worker + MongoDB, replaced by Supabase. |
