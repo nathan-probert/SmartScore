@@ -19,7 +19,7 @@ concurrency:
 jobs:
   # Decides whether this push touches anything the deploy ships. Lint and
   # tests always run; migrate and deploy are skipped when only files outside
-  # DEPLOY_PATHS changed (README, docs/, research/, ml/, tests other than the
+  # DEPLOY_PATHS changed (README, docs/, research/, tests other than the
   # NHL fixtures, other workflows). Keep DEPLOY_PATHS in step with what
   # build_scripts/deploy.sh packages.
   changes:

@@ -9,7 +9,10 @@ score and shift chart.
 
 Two sources:
 
-* ``--seasons`` (dumps): the committed raw NHL store, data/dumps/<season>.sql.gz.
+* ``--seasons`` (dumps): the raw NHL store dumps, <dump dir>/<season>.sql.gz.
+  They live in Supabase Storage (ml-artifacts/nhl/dumps/); fetch them with
+  SmartScoreML's ``uv run python ml/dump_store.py --pull`` and pass that
+  checkout's data/dumps as ``--dump-dir`` (default: data/dumps here).
   Its ``boxscores_raw`` holds each game's normalised box score, ``shifts`` the
   shift chart, and ``player_games`` the goalie game logs (shots against,
   saves, goals against, decision, games started) the normalised box score
@@ -182,9 +185,11 @@ def store(rows: List[Dict], dry: bool) -> int:
     return len(rows) if dry else actual_lineups.upsert_rows(rows)
 
 
-def backfill_season(season: str, nhl: Throttled, dates=None, dry=False) -> Dict[str, int]:
+def backfill_season(
+    season: str, nhl: Throttled, dates=None, dry=False, dump_dir: Optional[Path] = None
+) -> Dict[str, int]:
     summary = {"games": 0, "rows": 0, "skipped": 0, "api_shifts": 0, "no_shifts": 0, "failed": 0}
-    conn = load_dump(DUMP_DIR / f"{season}.sql.gz")
+    conn = load_dump(Path(dump_dir or DUMP_DIR) / f"{season}.sql.gz")
     games = [g for g in dump_games(conn) if not dates or g[0] in dates]
     done = actual_lineups.stored_game_ids(sorted({g[0] for g in games}))
     for date, game_id, boxscore, dump_shifts in games:
@@ -252,6 +257,7 @@ def main(argv=None) -> int:
         "--seasons", nargs="*", default=None, help=f"dump seasons (default {' '.join(DEFAULT_SEASONS)})"
     )
     parser.add_argument("--dates", nargs="*", default=None, help="only these game dates (dump mode)")
+    parser.add_argument("--dump-dir", type=Path, default=None, help=f"where the season dumps are (default {DUMP_DIR})")
     parser.add_argument("--from", dest="start", default=None, help="first date to read from the NHL (api mode)")
     parser.add_argument("--to", dest="end", default=None, help="last date to read from the NHL (api mode)")
     parser.add_argument("--throttle", type=float, default=DEFAULT_THROTTLE, help="seconds before each NHL request")
@@ -267,7 +273,7 @@ def main(argv=None) -> int:
         print(f"{args.start}..{args.end or args.start}: {summary}", flush=True)
     else:
         for season in args.seasons or DEFAULT_SEASONS:
-            summary = backfill_season(season, nhl, set(args.dates or []), args.dry)
+            summary = backfill_season(season, nhl, set(args.dates or []), args.dry, args.dump_dir)
             print(f"{season}: {summary}", flush=True)
     print(f"NHL requests: {nhl.requests}", flush=True)
     return 0

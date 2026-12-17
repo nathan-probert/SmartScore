@@ -7,7 +7,7 @@ and pin down: the exact POST body/URL (owner/repo, event_type,
 client_payload), year-free ordering of the payload keys, the single
 immediate retry on transient 5xx/429, the fail-loud missing-token path, and
 that an explicit event date is used verbatim (no ET-today derivation when
-the pipeline passes one). docs/ml-picks-runbook.md ("Per-game kick").
+the pipeline passes one). SmartScoreML docs/ml-picks-runbook.md ("Per-game kick").
 """
 
 import io

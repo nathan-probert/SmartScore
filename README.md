@@ -8,7 +8,7 @@ SmartScore picks the NHL players most likely to score each day, for the Tims Hoc
 - [A day in the system](#a-day-in-the-system)
 - [Supabase tables](#supabase-tables)
 - [Storage and training data](#storage-and-training-data)
-- [The ML switch and fallback](#the-ml-switch-and-fallback)
+- [The ML switch](#the-ml-switch)
 - [Repos and where they run](#repos-and-where-they-run)
 - [Secrets and settings](#secrets-and-settings)
 - [Pipeline details](#pipeline-details)
@@ -38,7 +38,6 @@ flowchart LR
   subgraph GHA[GitHub Actions]
     LED["SmartScoreML: nightly 4:30 AM ET<br/>1 ledger job: copy games in<br/>2 features job: publish features"]
     ML["SmartScoreML: ml-picks<br/>picks job on every kick"]
-    FB["SmartScore: ml-picks<br/>fallback until cutover"]
   end
 
   WEB[Website on Netlify<br/>SmartScore-UI]
@@ -51,8 +50,7 @@ flowchart LR
   EB -->|starts| PIPE
   EB -->|starts| NOTIFY
   PIPE -->|writes| PG
-  PIPE -->|"kick (repository_dispatch to both repos)"| ML
-  PIPE -.->|kick| FB
+  PIPE -->|"kick (repository_dispatch)"| ML
   PG -->|"Lineups-Actual: box scores + lineups"| LED
   LED <-->|"ledger"| ST
   LED -->|"ML-Daily-Features"| PG
@@ -65,7 +63,7 @@ flowchart LR
   ST -->|"pulls ledger"| DEV
 ```
 
-The pipeline runs at 3 AM and 10:30 AM ET, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update. The dotted line is the old ML job in this repo, which only runs if [the switch](#the-ml-switch-and-fallback) says so.
+The pipeline runs at 3 AM and 10:30 AM ET, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update.
 
 ## A day in the system
 
@@ -106,26 +104,19 @@ The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goa
 
 **Models.** Training never runs in the cloud, and it never uploads. Run `ml/train_export.py` locally in SmartScoreML. It trains on the ledger, saves the run under `data/runs/`, and flags whether the candidate passes the check against the live model (a date-ordered backtest with the site's pick rule). Deploying is a separate step you choose: `ml/deploy_artifact.py <artifact>` uploads `artifact_<date>_<seed>.joblib` to `ml-artifacts/predict/ml/` and the run log to `ml-artifacts/ml/runs/`, and refuses a candidate that failed or skipped the check unless you pass `--force`. Each picks run loads the newest model there and warns if it's more than 7 days old.
 
-**Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. All 13 seasons (2013-14 to 2025-26) are in `ml-artifacts/nhl/dumps/` (SmartScoreML's `ml/dump_store.py --pull`, then `--load`). A copy stays in `data/dumps` here until the old ML code is removed.
+**Raw NHL dumps.** One `.sql.gz` per season from 2013, about 150 MB in total. They're the source for rebuilding history or adding a new stat without scraping the NHL again. All 13 seasons (2013-14 to 2025-26) are in `ml-artifacts/nhl/dumps/` (SmartScoreML's `ml/dump_store.py --pull`, then `--load`). Nothing is kept in git. To rerun `backfill_actual_lineups.py --seasons`, pull them first and pass `--dump-dir`.
 
 **Lineups.** Projected lineups (forward line, D pair, PP unit) and the projected opposing goalie are saved on `Player-Snapshots` each run. Actual lineups come from NHL shift charts each morning into `Lineups-Actual`, and the nightly ledger job copies them into the ledger for training. Seasons from 2021-22 on were backfilled once with `smartscore/scripts/backfill_actual_lineups.py` (dumps first, the NHL only for gaps) and copied in with `ledger_job.py --since`, so training and backtests use real lineups and real starting goalies, never projected ones. Starting goalies for 2013-14 to 2020-21 were filled once from the dumps' game logs (SmartScoreML's `ml/backfill_goalie_starts.py`), so nearly every training row has its actual starter. The live model doesn't use lineups yet. That needs a retrain that beats today's model.
 
-## The ML switch and fallback
+## The ML switch
 
-Each kick goes to **both** repos (`GITHUB_REPO: "SmartScore,SmartScoreML"` on the `MLPicksKick` Lambda). A repo variable, `ML_PICKS_ACTIVE`, decides which one acts:
-
-| Repo | Its ML job runs when | To switch to SmartScoreML |
-|---|---|---|
-| SmartScoreML | the variable is `true` | set it to `true` |
-| SmartScore | the variable is anything but `false` | set it to `false` |
-
-To fall back, flip both back. A manual "Run workflow" always runs, whatever the variable says. Once SmartScoreML is confirmed working, this repo's `ml/`, `.github/workflows/ml-picks.yml` and `data/dumps` get deleted. See section 12 of [`docs/ml-picks-runbook.md`](docs/ml-picks-runbook.md).
+Each kick goes to SmartScoreML (`GITHUB_REPO: "SmartScoreML"` on the `MLPicksKick` Lambda). Its repo variable `ML_PICKS_ACTIVE` is the on/off switch: the scheduled and kicked ML jobs only run while it is `true`. A manual "Run workflow" always runs, whatever the variable says. The old ML copy in this repo was removed in Dec 2026 after the cutover; it is in git history if ever needed.
 
 ## Repos and where they run
 
 | Repo | Runs on | What it does |
 |---|---|---|
-| SmartScore (this repo) | AWS Lambdas, Step Functions and EventBridge, deployed by GitHub Actions | The daily pipeline, emails, the ML kick and database migrations. Also keeps the Rust weighted model and its GPU weight search in [`research/weighted_model/`](research/weighted_model/README.md), not run in prod, plus the old ML copy until cutover. |
+| SmartScore (this repo) | AWS Lambdas, Step Functions and EventBridge, deployed by GitHub Actions | The daily pipeline, emails, the ML kick and database migrations. Also keeps the Rust weighted model and its GPU weight search in [`research/weighted_model/`](research/weighted_model/README.md), not run in prod. |
 | [SmartScoreML](https://github.com/nathan-probert/SmartScoreML) | GitHub Actions | All live ML: `nightly.yml` (ledger job, then features job), `ml-picks.yml` (picks job), ledger tools, the training script, tests. |
 | [SmartScore-UI](https://github.com/nathan-probert/SmartScore-UI) | Netlify (Next.js) | The website and account page. Talks to Supabase directly. |
 | [smartscore-info-client](https://github.com/nathan-probert/smartscore-info-client) | Python package | NHL API client used by this repo. |
@@ -142,14 +133,14 @@ To fall back, flip both back. A manual "Run workflow" always runs, whatever the 
 | `SUPABASE_API_KEY` | The publishable (anon) key |
 | `SUPABASE_SERVICE_ROLE_KEY` | The secret (service role) key, for server-side writes |
 | `SUPABASE_DB_URL` | Postgres connection string, used to apply the migrations |
-| `MLPICKS_DISPATCH_TOKEN` | GitHub token the ML kick uses. It must be able to dispatch to both SmartScore and SmartScoreML. |
+| `MLPICKS_DISPATCH_TOKEN` | GitHub token the ML kick uses. It must be able to dispatch to SmartScoreML. |
 | `BREVO_SMTP_LOGIN`, `BREVO_SMTP_KEY`, `BREVO_FROM_EMAIL` | Sending the email through Brevo |
 | `FEATURE_SEND_EMAILS` | Turns sending emails on or off (see [Feature flags](#feature-flags)) |
 | `POSTHOG_FEATURE_FLAG_KEY`, `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID` | PostHog feature flags |
 
 The three `SUPABASE_*` keys are passed into every Lambda.
 
-**ML repos** (both during cutover): `SUPABASE_URL`, `SUPABASE_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, optional `ML_STORAGE_BUCKET` (defaults to `ml-artifacts`), and the repo variable `ML_PICKS_ACTIVE`.
+**SmartScoreML:** `SUPABASE_URL`, `SUPABASE_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, optional `ML_STORAGE_BUCKET` (defaults to `ml-artifacts`), and the repo variable `ML_PICKS_ACTIVE`.
 
 **Netlify:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_API_KEY` (publishable key only), `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`. Never put the service role key in the website.
 
