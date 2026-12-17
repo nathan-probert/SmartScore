@@ -107,7 +107,7 @@ The backtrack tables (`Player-Snapshots-backtrack`, `Team-Stats-backtrack`, `Goa
 
 ## The ML switch
 
-Each kick goes to SmartScoreML (`GITHUB_REPO: "SmartScoreML"` on the `MLPicksKick` Lambda). Its repo variable `ML_PICKS_ACTIVE` is the on/off switch: the scheduled and kicked ML jobs only run while it is `true`. A manual "Run workflow" always runs, whatever the variable says. The old ML copy in this repo was removed in Dec 2026 after the cutover; it is in git history if ever needed.
+Each kick goes to SmartScoreML (`GITHUB_REPO: "SmartScoreML"` on the `MLPicksKick` Lambda). Its repo variable `ML_PICKS_ACTIVE` is the on/off switch: the kicked ML job only runs while it is `true`. A manual "Run workflow" always runs, whatever the variable says. The old ML copy in this repo was removed in Dec 2026 after the cutover; it is in git history if ever needed.
 
 ## Repos and where they run
 
