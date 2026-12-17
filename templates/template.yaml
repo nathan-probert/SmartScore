@@ -528,9 +528,9 @@ Resources:
           SUPABASE_URL: !Ref SupabaseUrl
           SUPABASE_API_KEY: !Ref SupabaseApiKey
           SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
-          # Both repos get every kick; each repo's ML_PICKS_ACTIVE variable decides
-          # which workflow acts on it (SmartScoreML cutover, see ml_picks_kick.py).
-          GITHUB_REPO: "SmartScore,SmartScoreML"
+          # SmartScoreML's ml-picks.yml runs the picks (SmartScore's copy was
+          # removed after the cutover). Comma-separate to kick several repos.
+          GITHUB_REPO: "SmartScoreML"
           GITHUB_DISPATCH_TOKEN: !Ref GithubDispatchToken
 
   # State machine -> Lambda invoke grant. The OLD MLPicksKickFunctionPermission

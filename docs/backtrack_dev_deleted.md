@@ -47,7 +47,7 @@ fails loudly via `smartscore/scripts/backtrack/deleted_env_tables.py`.
 PostgREST cannot DROP TABLE, so the three empty shells still exist in the
 Supabase project (re-verified 0 rows on 2026-11-03). In the dashboard SQL
 editor (or psql via SUPABASE_DB_URL) run the DROP SQL verbatim from
-**docs/ml-picks-runbook.md, section 11, "Deleting the -dev backtrack table
+**SmartScoreML docs/ml-picks-runbook.md, section 11, "Deleting the -dev backtrack table
 shells"** (added 2026-11-03):
 
 1. `DROP TABLE IF EXISTS "Player-Snapshots-backtrack-dev";`

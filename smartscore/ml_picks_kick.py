@@ -3,14 +3,14 @@
 The PlayerProcessingPipeline state machine's KickMLPicks Task state invokes
 this Lambda at the END of the run (after SaveToDb/UpdateHistory/PublishToDb).
 The relay turns the kick into a single ``repository_dispatch`` call on the
-GitHub repo so .github/workflows/ml-picks.yml runs the daily picks pass on
+SmartScoreML repo so its .github/workflows/ml-picks.yml runs the daily picks pass on
 the Actions runner. Serialization is the whole point (PR #146 follow-up
 race fix): the kick can only fire once today's snapshot rows are published,
 so the Actions job never computes picks from stale groups.
 
 RELAY ONLY: stdlib urllib for the HTTP call, no ML dependencies, and no
 Supabase/Picks access of any kind - the workflow performs those upserts.
-docs/ml-picks-runbook.md ("Per-game kick").
+SmartScoreML docs/ml-picks-runbook.md ("Per-game kick").
 """
 
 import datetime
@@ -28,7 +28,7 @@ logger = Logger()
 GITHUB_API_BASE = "https://api.github.com"
 
 DEFAULT_GITHUB_OWNER = "nathan-probert"
-DEFAULT_GITHUB_REPO = "SmartScore"
+DEFAULT_GITHUB_REPO = "SmartScoreML"
 
 #: repository_dispatch event_type the ml-picks.yml workflow listens to.
 DISPATCH_EVENT_TYPE = "ml-picks-game"
@@ -149,10 +149,7 @@ def relay_game_kick(event):
         raise MissingDispatchTokenError("GITHUB_DISPATCH_TOKEN env var is missing or empty")
 
     owner = os.environ.get("GITHUB_OWNER", DEFAULT_GITHUB_OWNER)
-    # One repo or a comma-separated list. During the SmartScoreML cutover the
-    # kick goes to both repos and each repo's ML_PICKS_ACTIVE variable decides
-    # which workflow acts on it, so switching (and switching back) is a
-    # settings change with no redeploy.
+    # One repo or a comma-separated list (every listed repo gets the kick).
     repos = [r.strip() for r in os.environ.get("GITHUB_REPO", DEFAULT_GITHUB_REPO).split(",") if r.strip()]
 
     # ML_KICK_DRY lets prod force smoke runs without touching payloads.
