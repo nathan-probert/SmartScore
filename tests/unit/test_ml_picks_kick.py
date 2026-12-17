@@ -81,6 +81,7 @@ def test_exact_post_body_and_target(mock_dispatch, token_env):
         "date": "2026-03-14",  # the explicit date the KickMLPicks state passed
         "dry": False,
         "context": KICK_CONTEXT,
+        "final": False,
     }
 
 
@@ -113,7 +114,7 @@ def test_payload_ordering_is_year_free(mock_dispatch, token_env):
 
     body = ml_picks_kick.json.loads(request.data.decode("utf-8"))
     assert list(body) == ["event_type", "client_payload"]
-    assert list(body["client_payload"]) == ["date", "dry", "context"]
+    assert list(body["client_payload"]) == ["date", "dry", "context", "final"]
 
     # Byte-stability rule: only the slate date travels (no wall-clock
     # timestamp), so re-kicks of one date dispatch identical bodies.
@@ -274,3 +275,11 @@ def test_kick_fails_loudly_when_every_repo_fails(token_env, monkeypatch):
     monkeypatch.setattr(ml_picks_kick, "_post_dispatch", post)
     with pytest.raises(RuntimeError, match="repo=SmartScore,"):
         relay_game_kick({"date": "2026-12-15"})
+
+
+def test_final_flag_is_relayed(mock_dispatch, token_env):
+    """A kick after the day's lock carries final=True, so ML writes Historic-Picks."""
+    relay_game_kick({"date": "2026-03-14", "final": True})
+    request, _ = _sent_request(mock_dispatch)
+    body = ml_picks_kick.json.loads(request.data.decode("utf-8"))
+    assert body["client_payload"]["final"] is True

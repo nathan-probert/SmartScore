@@ -4,6 +4,7 @@ from smartscore_info_client.schemas.player import PLAYER_INFO_SCHEMA
 from smartscore_info_client.schemas.team import TEAM_INFO_SCHEMA
 
 from decorators import lambda_handler_error_responder
+from lineup_watch import is_final_kick, run_watch
 from ml_picks_kick import relay_game_kick
 from nhl_lineups import get_nhl_com_lineups, get_rotowire_lineups
 from player_archive import save_player_snapshots
@@ -21,6 +22,7 @@ from service import (
     get_all_emails,
     get_date,
     get_injury_data,
+    get_nhl_client,
     get_players_from_team,
     get_published_picks,
     get_schedule_slate_pairs,
@@ -669,4 +671,33 @@ def handle_ml_picks_kick(event, context):
     Returns:
         dict: relay outcome incl. the exact client_payload sent.
     """
+    event = dict(event or {})
+    started = event.pop("started", None)
+    if "final" not in event and started:
+        # The state passes its execution start time: a run that started
+        # after the day's lock is final and may write Historic-Picks.
+        event["final"] = is_final_kick(event.get("date") or get_date(), started)
     return relay_game_kick(event)
+
+
+@lambda_handler_error_responder
+def handle_lineup_watch(event, context):
+    """
+    Watch the NHL.com lineups article and lock the day's picks once it is in.
+
+    Invoked every 15 minutes by the LineupWatchTrigger rule. Starts a
+    pipeline run when the article covers more of today's games, and locks
+    the picks (final pipeline run + email) once every game is covered or the
+    first puck drop is near. See lineup_watch.py.
+
+    Args:
+        event (dict): Unused; an explicit ``date`` (YYYY-MM-DD) is honoured
+            for manual invocations.
+        context (dict): Unused Lambda context.
+
+    Returns:
+        dict: The tick's outcome (action, coverage, lock time).
+    """
+    date = (event or {}).get("date") or get_date()
+    schedule = get_nhl_client().get_schedule(date)
+    return {"statusCode": 200, **run_watch(date, schedule)}

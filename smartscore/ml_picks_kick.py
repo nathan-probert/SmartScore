@@ -127,7 +127,8 @@ def relay_game_kick(event):
     Args:
         event: the invoking state's (or a manual) payload. Recognized keys:
             ``date`` (pick-date YYYY-MM-DD, always set by the KickMLPicks
-            state) and ``dry`` (bool, smoke-run the pass).
+            state), ``dry`` (bool, smoke-run the pass) and ``final`` (bool,
+            set by handle_ml_picks_kick once the day's picks are locked).
 
     Returns:
         dict: outcome summary, e.g. {"dispatched": True, ...}.
@@ -161,6 +162,9 @@ def relay_game_kick(event):
             "date": resolve_pick_date(event),
             "dry": dry,
             "context": KICK_CONTEXT,
+            # True once the day's picks are locked (lineup_watch): only a
+            # final run writes Historic-Picks.
+            "final": bool((event or {}).get("final", False)),
         },
     }
 

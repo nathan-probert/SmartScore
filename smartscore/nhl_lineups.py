@@ -23,7 +23,7 @@ import html
 import json
 import re
 import time
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 import requests
 from aws_lambda_powertools import Logger
@@ -392,6 +392,78 @@ def _parse_nhl_article_body(body: str) -> List[Dict]:
     return games
 
 
+def _fetch_nhl_article(url: str = NHL_LINEUP_ARTICLE_URL) -> Optional[Dict]:
+    """Fetch the NHL.com projections page and return its JSON-LD ``NewsArticle``.
+
+    Returns ``None`` (logged) when the page cannot be fetched or has no
+    article body.
+    """
+    try:
+        document = _fetch_text(url)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error fetching NHL.com lineups: {e}")
+        return None
+
+    if not document:
+        return None
+
+    # The ld+json script tag is HTML-escaped in the raw source ('ld&#x2B;json').
+    source = html.unescape(document)
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', source, re.S)
+    logger.info(f"NHL.com page: {len(blocks)} ld+json blocks, {len(document)} chars")
+
+    for block in blocks:
+        try:
+            decoded = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(decoded, dict) and "NewsArticle" in str(decoded.get("@type", "")):
+            if decoded.get("articleBody"):
+                return decoded
+            break
+
+    logger.error("No NHL.com NewsArticle articleBody found in ld+json blocks")
+    return None
+
+
+def get_nhl_com_article(
+    url: str = NHL_LINEUP_ARTICLE_URL,
+    slate_pairs: Optional[Set[frozenset]] = None,
+) -> Tuple[Set[frozenset], Optional[str]]:
+    """Which games the NHL.com article covers, and when it was last modified.
+
+    A game counts only when its parse has at least one forward line, so a
+    header with no lineup under it is not coverage. With ``slate_pairs``,
+    only games on that slate are returned.
+
+    Returns:
+        ``(covered team pairs, dateModified)``; ``(set(), None)`` when the
+        article cannot be fetched or parsed.
+    """
+    article = _fetch_nhl_article(url)
+    if not article or not isinstance(article.get("articleBody"), str):
+        return set(), None
+    try:
+        games = _parse_nhl_article_body(article["articleBody"])
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Error parsing NHL.com article body: {e}")
+        return set(), None
+
+    covered: Set[frozenset] = set()
+    for game in games:
+        pair = _game_pair(game)
+        has_lines = (
+            all(
+                any((unit.get("label") or "").startswith("F") for unit in team.get("units") or [])
+                for team in game.get("teams") or []
+            )
+            and len(game.get("teams") or []) == EXPECTED_TEAMS_PER_GAME
+        )
+        if pair and has_lines and (slate_pairs is None or pair in slate_pairs):
+            covered.add(pair)
+    return covered, article.get("dateModified") or article.get("datePublished")
+
+
 def get_nhl_com_lineups(  # noqa: PLR0911 - each early return is a distinct parse failure
     url: str = NHL_LINEUP_ARTICLE_URL,
     slate_pairs: Optional[Set[frozenset]] = None,
@@ -421,32 +493,8 @@ def get_nhl_com_lineups(  # noqa: PLR0911 - each early return is a distinct pars
         ``units`` (forward lines, defence pairs, goalies) plus scratched/injured
         name lists. Returns ``[]`` on any fetch or parse failure.
     """
-    try:
-        document = _fetch_text(url)
-    except Exception as e:  # noqa: BLE001
-        logger.error(f"Error fetching NHL.com lineups: {e}")
-        return []
-
-    if not document:
-        return []
-
-    # The ld+json script tag is HTML-escaped in the raw source ('ld&#x2B;json').
-    source = html.unescape(document)
-    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', source, re.S)
-    logger.info(f"NHL.com page: {len(blocks)} ld+json blocks, {len(document)} chars")
-
-    article = None
-    for block in blocks:
-        try:
-            decoded = json.loads(block)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(decoded, dict) and "NewsArticle" in str(decoded.get("@type", "")):
-            article = decoded
-            break
-
-    if not article or not article.get("articleBody"):
-        logger.error("No NHL.com NewsArticle articleBody found in ld+json blocks")
+    article = _fetch_nhl_article(url)
+    if not article:
         return []
 
     body = article["articleBody"]

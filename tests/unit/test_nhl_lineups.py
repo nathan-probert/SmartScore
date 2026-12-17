@@ -19,6 +19,7 @@ from nhl_lineups import (
     _parse_rotowire_team,
     _repair_mojibake,
     canonical_team_name,
+    get_nhl_com_article,
     get_nhl_com_lineups,
     get_rotowire_lineups,
     normalize_player_name,
@@ -493,3 +494,23 @@ def test_get_rotowire_lineups_skips_matchup_missing_a_lineup_list(monkeypatch, c
 
     assert games == []
     assert "skipped 1 matchup(s) with no lineup__list" in caplog.text
+
+
+def test_get_nhl_com_article_reports_covered_slate_games(monkeypatch):
+    monkeypatch.setattr("nhl_lineups._fetch_text", lambda url, **kw: _nhl_page(_ARTICLE_BODY))
+
+    # The trimmed fixture lists lines for the Flyers but not the Devils: a
+    # game counts as covered only when both teams have forward lines.
+    everything, modified = get_nhl_com_article()
+    assert everything == _slate(("Lightning", "Rangers"))
+    assert modified == "2026-10-01T19:54:00Z"
+
+    on_slate, _ = get_nhl_com_article(slate_pairs=_slate(("Lightning", "Rangers"), ("Ducks", "Kings")))
+    assert on_slate == _slate(("Lightning", "Rangers"))
+    assert get_nhl_com_article(slate_pairs=_slate(("Ducks", "Kings")))[0] == set()
+
+
+def test_get_nhl_com_article_handles_fetch_failure(monkeypatch):
+    monkeypatch.setattr("nhl_lineups._fetch_text", lambda url, **kw: None)
+
+    assert get_nhl_com_article() == (set(), None)
