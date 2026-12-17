@@ -25,7 +25,7 @@ flowchart LR
   end
 
   subgraph AWS[AWS - this repo]
-    EB[EventBridge timers<br/>3 AM run, lineup watcher every 15 min,<br/>plus a run after each game start]
+    EB[EventBridge timers<br/>4 AM run, lineup watcher every 15 min,<br/>plus a run after each game start]
     WATCH[LineupWatch<br/>NHL.com lines posted?<br/>refresh, then lock picks]
     PIPE["PlayerProcessingPipeline<br/>1 Backfill yesterday*<br/>2 Teams, players, schedule<br/>3 Injuries, goalies, lineups<br/>4 Tims groups<br/>5 Save snapshots<br/>6 Update history*<br/>7 Publish today's list<br/>8 Kick the ML job<br/>(* first run of the day)"]
     NOTIFY[NotifyUsers<br/>20 min after the lock]
@@ -64,7 +64,7 @@ flowchart LR
   ST -->|"pulls ledger"| DEV
 ```
 
-The pipeline runs at 3 AM ET, whenever the lineup watcher sees new NHL.com lines, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update. The day's picks are locked (saved to Historic-Picks and emailed) once the lines are in.
+The pipeline runs at 4 AM ET, whenever the lineup watcher sees new NHL.com lines, and again a few minutes after each game start to refresh the Tims groups. Every run ends by kicking the ML job, so the ML score is refreshed after each update. The day's picks are locked (saved to Historic-Picks and emailed) once the lines are in.
 
 ## A day in the system
 
@@ -72,8 +72,8 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 
 | Time (ET) | What happens |
 |---|---|
-| 3:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
-| Right after | **Ledger and features** (SmartScoreML). The 3 AM kick is the first of the day, so the picks job finds no features for today. It first copies the last 7 days of `Lineups-Actual` and the `Player-Snapshots` inputs into the training ledger, rebuilds each actual starting goalie's season-to-date line from the goalie box scores, and publishes today's ML-Daily-Features, then scores the picks. No NHL calls. `nightly.yml` runs the same two steps by hand, for backfills. |
+| 4:00 AM | **First pipeline run.** Marks who scored yesterday, saves yesterday's box score lines, real lineups and starting goalies to `Lineups-Actual`, grades Historic-Picks and updates Metrics, then builds today's list and kicks the ML job. |
+| Right after | **Ledger and features** (SmartScoreML). The 4 AM kick is the first of the day, so the picks job finds no features for today. It first copies the last 7 days of `Lineups-Actual` and the `Player-Snapshots` inputs into the training ledger, rebuilds each actual starting goalie's season-to-date line from the goalie box scores, and publishes today's ML-Daily-Features, then scores the picks. No NHL calls. `nightly.yml` runs the same two steps by hand, for backfills. |
 | 10 AM to first puck drop, every 15 min | **Lineup watcher** (`LineupWatch`). Checks the NHL.com projections article, which usually goes up between 2 and 4 PM, against today's schedule. When it covers more games, it starts a pipeline run so the site's picks use the new lines. |
 | Lock | **Picks lock** once the article covers every game, or 30 to 45 min before the first puck drop at the latest (then the picks use whatever lines exist, plus the ML last-game fallback). The watcher starts one more pipeline run, whose ML kick is `final`, and schedules the email. Its state lives in the SSM parameter `/smartscore/{ENV}/lineup_watch`. |
 | Lock + 20 min | **Email.** NotifyUsers sends the locked picks to everyone who opted in (a one-off `SendPicksEmailAt_*` rule). |
@@ -161,7 +161,7 @@ FEATURE_SEND_EMAILS=false
 
 ### Run types
 
-The `first_run` at 3:00 AM ET and every later `normal_run` (each lineup-watcher run and each game-start run) re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. The game-start runs are created by `schedule_run` in `smartscore/utility.py` as `TriggerStateMachineAt_*` rules, 5 minutes after each distinct start time; the last one of the day is the `last_run`.
+The `first_run` at 4:00 AM ET and every later `normal_run` (each lineup-watcher run and each game-start run) re-fetch injuries, goalies and lineups, then archive to `Player-Snapshots` and publish to `Picks`. The game-start runs are created by `schedule_run` in `smartscore/utility.py` as `TriggerStateMachineAt_*` rules, 5 minutes after each distinct start time; the last one of the day is the `last_run`.
 
 ```
 first_run  -> Backfill -> GetPlayers -> EnsureFirstRunStatus -> GetInjuries -> GetGoalies -> GetLineups -> GetTims -> SaveToDb -> UpdateHistory -> PublishToDb -> KickMLPicks

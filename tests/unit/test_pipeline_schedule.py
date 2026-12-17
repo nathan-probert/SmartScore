@@ -1,6 +1,6 @@
 """Guards on the daily schedule and the pipeline's data ordering.
 
-The deterministic 08:00 UTC execution does yesterday's work and builds the
+The deterministic 09:00 UTC execution does yesterday's work and builds the
 day's list. From then on the lineup watcher (every 15 minutes, 15:00-03:45
 UTC) refreshes the picks as the NHL.com article covers more games, and locks
 them (final run + email) once it covers them all or the first puck drop is
@@ -66,10 +66,10 @@ def _target_state_machines(logical_id: str) -> list[str]:
     return [name for name in ("PlayerProcessingPipeline", "NotifyUsers") if f"stateMachine:{name}-" in arns]
 
 
-def test_deterministic_phase_stays_at_0800_utc():
+def test_deterministic_phase_stays_at_0900_utc():
     rule = _rule("DailyStepFunctionTrigger")
 
-    assert rule["ScheduleExpression"] == "cron(0 8 * * ? *)"
+    assert rule["ScheduleExpression"] == "cron(0 9 * * ? *)"
     assert _target_state_machines("DailyStepFunctionTrigger") == ["PlayerProcessingPipeline"]
 
 

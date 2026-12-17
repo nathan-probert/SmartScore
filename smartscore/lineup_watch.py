@@ -2,7 +2,7 @@
 Lineup watcher: refresh the picks when NHL.com posts its lines, then lock them.
 
 NHL.com posts one projected-lineups article for the whole slate, usually
-between 2 and 4 PM ET, long after the 3 AM run. ``LineupWatch-{ENV}`` runs
+between 2 and 4 PM ET, long after the 4 AM run. ``LineupWatch-{ENV}`` runs
 every 15 minutes through the afternoon and evening (EventBridge, UTC) and on
 each tick:
 

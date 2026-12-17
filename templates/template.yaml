@@ -609,12 +609,12 @@ Resources:
                   - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
                   - !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:NotifyUsers-${ENV}"
   # EventBridge Rule to trigger the deterministic phase of the daily pipeline
-  # at 8 AM UTC (4 AM EDT / 3 AM EST). EventBridge Rules cron is always UTC;
+  # at 09:00 UTC (4 AM EST / 5 AM EDT). EventBridge Rules cron is always UTC;
   # the ET hour shifts by one across daylight saving.
   DailyStepFunctionTrigger:
     Type: AWS::Events::Rule
     Properties:
-      ScheduleExpression: "cron(0 8 * * ? *)"  # 08:00 UTC = 04:00 EDT / 03:00 EST
+      ScheduleExpression: "cron(0 9 * * ? *)"  # 09:00 UTC = 04:00 EST / 05:00 EDT
       State: ENABLED
       Targets:
         - Arn: !Sub "arn:aws:states:${AWS::Region}:${AWS::AccountId}:stateMachine:PlayerProcessingPipeline-${ENV}"
