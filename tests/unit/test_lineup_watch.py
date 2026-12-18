@@ -26,6 +26,21 @@ def _schedule():
 SLATE = {frozenset(("STL", "BOS")), frozenset(("DAL", "EDM"))}
 
 
+@pytest.fixture(autouse=True)
+def status_writes():
+    """Capture Lineup-Status writes instead of calling Supabase."""
+    with patch.object(lineup_watch, "exponential_backoff_supabase_request") as request:
+        yield request
+
+
+def _status_row(request):
+    table = request.call_args.args[0]
+    assert table == lineup_watch.STATUS_TABLE
+    assert request.call_args.kwargs["method"] == "post"
+    (row,) = request.call_args.kwargs["json_data"]
+    return row
+
+
 class _Ssm:
     """In-memory SSM parameter store."""
 
@@ -191,3 +206,38 @@ def test_a_lock_whose_run_cannot_start_is_undone():
         run_watch(DATE, _schedule(), now=FIRST_PUCK - datetime.timedelta(hours=3))
 
     assert ssm.state()["locked_at"] is None
+
+
+def test_each_tick_publishes_coverage_for_the_site(status_writes):
+    ssm = _Ssm()
+    now = FIRST_PUCK - datetime.timedelta(hours=4)
+    _run(ssm, {frozenset(("STL", "BOS")), frozenset(("CHI", "OTT"))}, now)
+
+    row = _status_row(status_writes)
+    assert row == {
+        "date": DATE,
+        "slate_games": 2,
+        "covered_games": 1,  # the off-slate game does not count
+        "covered_teams": ["BOS", "STL"],
+        "locked_at": None,
+        "updated_at": now.isoformat(),
+    }
+
+
+def test_the_lock_tick_publishes_locked_at(status_writes):
+    ssm = _Ssm({"date": DATE, "covered": 1, "modified": "m0", "locked_at": None})
+    now = FIRST_PUCK - datetime.timedelta(hours=3)
+    _run(ssm, SLATE, now)
+
+    row = _status_row(status_writes)
+    assert row["covered_games"] == 2 and row["locked_at"] == now.isoformat()
+
+
+def test_a_failed_status_write_does_not_stop_the_lock(status_writes):
+    status_writes.side_effect = RuntimeError("supabase down")
+    ssm = _Ssm({"date": DATE, "covered": 1, "modified": "m0", "locked_at": None})
+    result, events, sfn = _run(ssm, SLATE, FIRST_PUCK - datetime.timedelta(hours=3))
+
+    assert result["action"] == ACTION_LOCK
+    assert sfn.start_execution.call_count == 1
+    events.put_rule.assert_called_once()

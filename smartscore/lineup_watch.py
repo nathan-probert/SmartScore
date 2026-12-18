@@ -26,7 +26,9 @@ site without touching history.
 
 State lives in one SSM parameter per environment (``STATE_PARAMETER``),
 holding today's date, the coverage seen, the article's dateModified and
-``locked_at``. A new date resets it.
+``locked_at``. A new date resets it. Each tick also publishes a one-row
+summary to ``Lineup-Status-{ENV}`` (``STATUS_TABLE``) for the site's small
+lineup indicator, since the site cannot read SSM.
 """
 
 import datetime
@@ -39,11 +41,20 @@ from dateutil import parser as date_parser
 from config import ENV
 from nhl_lineups import get_nhl_com_article
 from utility import EMAIL_RULE_PREFIX as UTILITY_EMAIL_RULE_PREFIX
-from utility import create_cron_schedule, get_events_client, get_ssm_client, get_sts_client
+from utility import (
+    create_cron_schedule,
+    exponential_backoff_supabase_request,
+    get_events_client,
+    get_ssm_client,
+    get_sts_client,
+)
 
 logger = Logger()
 
 STATE_PARAMETER = f"/smartscore/{ENV}/lineup_watch"
+
+#: One row for the current day, read by the site's lineup indicator.
+STATUS_TABLE = f"Lineup-Status-{ENV}"
 
 #: Lock this long before the first puck drop at the latest. The watcher ticks
 #: every 15 minutes, so the lock lands 30 to 45 minutes before the first game.
@@ -114,6 +125,33 @@ def is_final_kick(date: str, started) -> bool:
         logger.error(f"Lineup watch: could not tell whether this kick is final: {e}")
         return False
     return bool(locked_at and started_at and started_at >= locked_at)
+
+
+def publish_status(
+    date: str,
+    slate_count: int,
+    covered_pairs: Set[frozenset],
+    locked_at: Optional[str],
+    now: datetime.datetime,
+) -> None:
+    """Rewrite ``STATUS_TABLE`` with today's coverage for the site.
+
+    Best effort: the indicator is cosmetic, so a failed write is logged and
+    never stops the watcher from refreshing or locking the picks.
+    """
+    row = {
+        "date": date,
+        "slate_games": slate_count,
+        "covered_games": len(covered_pairs),
+        "covered_teams": sorted(team for pair in covered_pairs for team in pair),
+        "locked_at": locked_at,
+        "updated_at": now.isoformat(),
+    }
+    try:
+        # Unscoped POST: full wipe then insert, so the table holds one row.
+        exponential_backoff_supabase_request(STATUS_TABLE, method="post", json_data=[row], max_retries=2)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"Lineup watch: could not publish {STATUS_TABLE}: {e}")
 
 
 # --- Slate and coverage ----------------------------------------------------
@@ -217,7 +255,8 @@ def run_watch(date: str, schedule: Dict, now: Optional[datetime.datetime] = None
         return {"action": ACTION_NONE, "date": date, "slate": 0}
 
     covered_pairs, modified = get_nhl_com_article(slate_pairs=slate)
-    covered = len(covered_pairs & slate)
+    covered_pairs = covered_pairs & slate
+    covered = len(covered_pairs)
     action = decide(state, len(slate), covered, modified, now, first_start)
     logger.info(
         f"Lineup watch {date}: article covers {covered}/{len(slate)} games "
@@ -242,6 +281,8 @@ def run_watch(date: str, schedule: Dict, now: Optional[datetime.datetime] = None
 
     if action != ACTION_LOCK:
         save_state({**state, "covered": max(covered, int(state.get("covered") or 0)), "modified": modified})
+
+    publish_status(date, len(slate), covered_pairs, state.get("locked_at"), now)
 
     return {
         "action": action,
