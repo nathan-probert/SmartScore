@@ -290,3 +290,13 @@ def test_denormalize_players_for_db_unknown_opponent():
     assert result[0]["opp_goalie_name"] is None
     assert result[0]["opp_goalie_status"] == "UNKNOWN"
     assert result[0]["opp_goalie_confirmed"] is False
+
+
+def test_denormalize_players_for_db_keeps_team_abbr_only_for_picks():
+    players = [{"name": "Skater One", "team_id": 1, "team_abbr": "STALE"}]
+    teams = [{"team_id": 1, "team_name": "New York", "team_abbr": "NYI", "opponent_id": 2}]
+
+    # Player-Snapshots shape (default): no team_abbr column.
+    assert "team_abbr" not in denormalize_players_for_db(players, teams, None)[0]
+    # Picks publish: the team's abbreviation, for the UI's locked picks.
+    assert denormalize_players_for_db(players, teams, None, keep_team_abbr=True)[0]["team_abbr"] == "NYI"

@@ -989,6 +989,8 @@ def denormalize_players_for_db(
     players: List[Dict],
     teams: List[Dict] | None = None,
     goalies: List[Dict] | None = None,
+    *,
+    keep_team_abbr: bool = False,
 ) -> List[Dict]:
     """Join relational players + teams + goalies into legacy full rows.
 
@@ -1000,6 +1002,11 @@ def denormalize_players_for_db(
     Join keys (``team_id`` and friends) are stripped so rows match the legacy
     schema -- Supabase rejects upserts with unknown columns, and the Picks /
     Historic-Picks tables have no ``team_id`` column.
+
+    ``keep_team_abbr`` adds the team's NHL abbreviation (``team_abbr``) to each
+    row. Only the Picks publish sets it: the UI's locked picks use it to find
+    the player's game in Schedule/Live-Games. Player-Snapshots has no such
+    column, so it stays off by default.
     """
     if not teams and not goalies:
         return players
@@ -1029,6 +1036,8 @@ def denormalize_players_for_db(
         # denormalized DB shape (no team_id / opponent_id / season / team_abbr).
         for join_key in ("team_id", "opponent_id", "season", "team_abbr"):
             row.pop(join_key, None)
+        if keep_team_abbr and team.get("team_abbr"):
+            row["team_abbr"] = team["team_abbr"]
         opp = {}
         if team:
             opp_id = team.get("opponent_id")

@@ -83,6 +83,16 @@ def test_lineup_watcher_ticks_every_15_minutes_from_10am_et():
     assert permission["Principal"] == "events.amazonaws.com"
 
 
+def test_live_games_ticks_every_10_minutes_through_game_hours():
+    rule = _rule("LiveGamesTrigger")
+
+    assert rule["ScheduleExpression"] == "cron(0/10 0-7,17-23 * * ? *)"
+    assert rule["State"] == "ENABLED"
+    assert json.dumps(rule["Targets"]).count("LiveGamesFunction") == 1
+    permission = TEMPLATE["Resources"]["LiveGamesInvokePermission"]["Properties"]
+    assert permission["Principal"] == "events.amazonaws.com"
+
+
 @pytest.mark.parametrize(
     "logical_id",
     [

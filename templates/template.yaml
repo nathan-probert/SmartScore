@@ -572,6 +572,31 @@ Resources:
           SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
           POSTHOG_FEATURE_FLAG_KEY: !Ref PosthogApiKey
 
+  # Live game state for the UI's locked picks: every 10 minutes during game
+  # hours, reads the NHL score feed (only while a slate game is in progress)
+  # and rewrites Live-Games-{ENV}. See smartscore/live_games.py.
+  LiveGamesFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "LiveGames-${ENV}"
+      Handler: event_handler.handle_live_games
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Runtime: python3.12
+      # Two Supabase reads, at most one NHL call and one write.
+      Timeout: 60
+      MemorySize: 256
+      Code:
+        ZipFile: |
+          def lambda_handler(event, context):
+              return {"status": "Lambda function placeholder"}
+      Environment:
+        Variables:
+          ENV: !Ref ENV
+          SUPABASE_URL: !Ref SupabaseUrl
+          SUPABASE_API_KEY: !Ref SupabaseApiKey
+          SUPABASE_SERVICE_ROLE_KEY: !Ref SupabaseServiceRoleKey
+          POSTHOG_FEATURE_FLAG_KEY: !Ref PosthogApiKey
+
   # State machine -> Lambda invoke grant. The OLD MLPicksKickFunctionPermission
   # (Principal: events.amazonaws.com, SourceArn scoped to the per-game
   # TriggerStateMachineAt_* rules) is REMOVED - EventBridge no longer targets
@@ -642,6 +667,32 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: events.amazonaws.com
       SourceArn: !GetAtt LineupWatchTrigger.Arn
+
+  # Every 10 minutes, 17:00-07:59 UTC (noon to ~3 AM Eastern), which covers
+  # weekend matinees through late West Coast finishes. Ticks with no game in
+  # progress return after two Supabase reads, without calling the NHL.
+  LiveGamesTrigger:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: "cron(0/10 0-7,17-23 * * ? *)"
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt LiveGamesFunction.Arn
+          Id: LiveGamesTarget
+
+  LiveGamesInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt LiveGamesFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt LiveGamesTrigger.Arn
+
+  LiveGamesLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/LiveGames-${ENV}"
+      RetentionInDays: 1
 
   # Lambda Log Groups
   GetTeamsLogGroup:
