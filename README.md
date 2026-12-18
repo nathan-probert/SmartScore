@@ -33,7 +33,7 @@ flowchart LR
   end
 
   subgraph SB[Supabase]
-    PG[("Postgres tables<br/>Picks, Historic-Picks, Metrics,<br/>Schedule, Live-Games, Player-Snapshots,<br/>Working-*, Lineups-Actual,<br/>ML-Daily-Features, user_preferences")]
+    PG[("Postgres tables<br/>Picks, Historic-Picks, Metrics,<br/>Pick-Results, Schedule, Live-Games, Player-Snapshots,<br/>Working-*, Lineups-Actual,<br/>ML-Daily-Features, user_preferences")]
     ST[("Storage: ml-artifacts<br/>ml/ledger/ training history<br/>predict/ml/ trained models<br/>ml/runs/ training run logs<br/>nhl/dumps/ raw NHL dumps")]
   end
 
@@ -82,7 +82,7 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 | Lock | **Picks lock** once the article covers every game, or 30 to 45 min before the first puck drop at the latest (then the picks use whatever lines exist, plus the ML last-game fallback). The watcher starts one more pipeline run, whose ML kick is `final`, and schedules the email. Its state lives in the SSM parameter `/smartscore/{ENV}/lineup_watch`. |
 | Lock + 20 min | **Email.** NotifyUsers sends the locked picks to everyone who opted in (a one-off `SendPicksEmailAt_*` rule). |
 | 5 min after each game start | **Game-start run.** Refreshes the Tims groups as games lock (the last one clears them), kicks ML. These rules are created each morning by the first run. |
-| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model and writes the ML score into Picks. Only a `final` run (one that started after the lock) writes today's top 3 into Historic-Picks, once per date. If the slate has no features yet, it runs the ledger and features steps first. |
+| After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model and writes the ML score into Picks. Only a `final` run (one that started after the lock) writes today's top 3 into Historic-Picks, once per date. The same run records the model's, hgpg's and gpg's #1 per group in `Pick-Results`; every run then grades past days there and writes the live accuracy report to the run summary. If the slate has no features yet, it runs the ledger and features steps first. |
 | Noon to 3 AM ET, every 10 min | **Live games** (`LiveGames`). While a game on the slate is in progress, reads the NHL score feed once and rewrites `Live-Games` with each game's score, clock and goal scorers. Ticks with nothing in progress skip the NHL call. |
 | All day | **Website.** Reads Picks, Historic-Picks, Metrics, Schedule and Live-Games straight from Supabase. There's no API server in between. Visitors' locked picks live in their browser (localStorage) and are matched against Live-Games. |
 
@@ -95,6 +95,7 @@ Every live table has a `-prod` and a `-dev` copy, chosen by the `ENV` setting. T
 | `Picks` | Today's players with their Tims group and ML score (`stat`). `legacy_stat` is from the retired weighted model and is no longer filled. | Pipeline (Publish step); ML picks job fills `stat` | Website, email, ML job |
 | `Historic-Picks` | The top 3 picks for each of the last ~8 days, and whether they scored | ML picks job (today's top 3); pipeline first run grades past days | Website |
 | `Metrics` | Pick accuracy, overall and per season | Pipeline (first run) | Website |
+| `Pick-Results` | Live accuracy record, kept forever: each day's locked #1 pick per Tims group for the model, plus what hgpg and gpg would have picked from the same slate, and whether each scored | ML picks job (the `final` run writes; the first kick of the day grades from `Player-Snapshots`) | `ml/live_accuracy.py` report in each ML picks run's summary |
 | `Schedule` | Today's games and teams | Pipeline (Teams step) | Website, LiveGames |
 | `Live-Games` | One row per game on the current slate: state, period/clock, score and every goal's scorer id | LiveGames (every 10 min while games are on) | Website (locked picks) |
 | `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML picks job (today's rows) |
@@ -232,7 +233,7 @@ Every write is an upsert on `(date, player_id)`, so re-running the pipeline for 
 
 - **`save_player_snapshots` deliberately omits `scored`.** PostgREST's merge-duplicates resolution builds `DO UPDATE SET` from the union of keys in the batch, so including it would reset the column to null on every re-upload and throw away the result of `backfill_scored`. A new row starts null, and `backfill_scored` fills it in once the game is final.
 - **The postponed-game delete matches `team_name`, not the abbreviation.** `team_abbr` is stripped from the pipeline payload (`TEAM_MERGE_EXCLUDED_FIELDS`), and the NHL score feed reports only abbreviations, so `backfill_dates` translates them through that date's schedule (`resolve_team_names`) before deleting.
-- **Access is service-role only.** `Player-Snapshots` and `Lineups-Actual` have RLS enabled with no policies, and are written with `SUPABASE_ADMIN_CLIENT`. The publishable key the website holds reads nothing from them. The `Picks` and `Historic-Picks` tables predate this and still have no RLS.
+- **Access is service-role only.** `Player-Snapshots`, `Lineups-Actual` and `Pick-Results` have RLS enabled with no policies, and are written with `SUPABASE_ADMIN_CLIENT`. The publishable key the website holds reads nothing from them. The `Picks` and `Historic-Picks` tables predate this and still have no RLS.
 - **The weighted-average (Rust) predictor no longer runs.** It was removed from the state machine in Dec 2026. `stat` comes only from the ML job, `choose_picks` skips rows with no `stat`, and new `Picks` rows leave `legacy_stat` null. The crate, its weight search, and the list of stats it used live in [`research/weighted_model/`](research/weighted_model/README.md).
 
 ## Running and deploying
