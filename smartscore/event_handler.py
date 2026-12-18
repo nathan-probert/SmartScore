@@ -5,6 +5,7 @@ from smartscore_info_client.schemas.team import TEAM_INFO_SCHEMA
 
 from decorators import lambda_handler_error_responder
 from lineup_watch import is_final_kick, run_watch
+from live_games import refresh_live_games
 from ml_picks_kick import relay_game_kick
 from nhl_lineups import get_nhl_com_lineups, get_rotowire_lineups
 from player_archive import save_player_snapshots
@@ -314,7 +315,7 @@ def handle_publish_db(event, context):
             player["tims"] = 0
 
     if teams or goalies:
-        entries = denormalize_players_for_db(entries, teams, goalies)
+        entries = denormalize_players_for_db(entries, teams, goalies, keep_team_abbr=True)
 
     publish_public_db(entries)
 
@@ -701,3 +702,22 @@ def handle_lineup_watch(event, context):
     date = (event or {}).get("date") or get_date()
     schedule = get_nhl_client().get_schedule(date)
     return {"statusCode": 200, **run_watch(date, schedule)}
+
+
+@lambda_handler_error_responder
+def handle_live_games(event, context):
+    """
+    Refresh the Live-Games table the UI's locked picks read.
+
+    Invoked every 10 minutes during game hours by the LiveGamesTrigger rule.
+    Calls the NHL score feed only while a slate game is in progress; see
+    live_games.py.
+
+    Args:
+        event (dict): Unused.
+        context (dict): Unused Lambda context.
+
+    Returns:
+        dict: The tick's outcome (write or skip, and why).
+    """
+    return {"statusCode": 200, **refresh_live_games(get_nhl_client())}

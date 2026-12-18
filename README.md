@@ -25,14 +25,15 @@ flowchart LR
   end
 
   subgraph AWS[AWS - this repo]
-    EB[EventBridge timers<br/>4 AM run, lineup watcher every 15 min,<br/>plus a run after each game start]
+    EB[EventBridge timers<br/>4 AM run, lineup watcher every 15 min,<br/>live games every 10 min,<br/>plus a run after each game start]
     WATCH[LineupWatch<br/>NHL.com lines posted?<br/>refresh, then lock picks]
+    LIVE[LiveGames<br/>scores + goal scorers<br/>while games are on]
     PIPE["PlayerProcessingPipeline<br/>1 Backfill yesterday*<br/>2 Teams, players, schedule<br/>3 Injuries, goalies, lineups<br/>4 Tims groups<br/>5 Save snapshots<br/>6 Update history*<br/>7 Publish today's list<br/>8 Kick the ML job<br/>(* first run of the day)"]
     NOTIFY[NotifyUsers<br/>20 min after the lock]
   end
 
   subgraph SB[Supabase]
-    PG[("Postgres tables<br/>Picks, Historic-Picks, Metrics,<br/>Pick-Results, Schedule, Player-Snapshots,<br/>Working-*, Lineups-Actual,<br/>ML-Daily-Features, user_preferences")]
+    PG[("Postgres tables<br/>Picks, Historic-Picks, Metrics,<br/>Pick-Results, Schedule, Live-Games, Player-Snapshots,<br/>Working-*, Lineups-Actual,<br/>ML-Daily-Features, user_preferences")]
     ST[("Storage: ml-artifacts<br/>ml/ledger/ training history<br/>predict/ml/ trained models<br/>ml/runs/ training run logs<br/>nhl/dumps/ raw NHL dumps")]
   end
 
@@ -49,6 +50,9 @@ flowchart LR
   TIMS --> PIPE
   EB -->|starts| PIPE
   EB -->|ticks| WATCH
+  EB -->|ticks| LIVE
+  NHL --> LIVE
+  LIVE -->|writes Live-Games| PG
   WATCH -->|starts| PIPE
   WATCH -->|"schedules at lock"| NOTIFY
   PIPE -->|writes| PG
@@ -79,7 +83,8 @@ Times are Eastern in winter. The AWS timers are set in UTC, so each one lands an
 | Lock + 20 min | **Email.** NotifyUsers sends the locked picks to everyone who opted in (a one-off `SendPicksEmailAt_*` rule). |
 | 5 min after each game start | **Game-start run.** Refreshes the Tims groups as games lock (the last one clears them), kicks ML. These rules are created each morning by the first run. |
 | After each run | **ML picks job.** Reads Player-Snapshots and features, loads the newest model and writes the ML score into Picks. Only a `final` run (one that started after the lock) writes today's top 3 into Historic-Picks, once per date. The same run records the model's, hgpg's and gpg's #1 per group in `Pick-Results`; every run then grades past days there and writes the live accuracy report to the run summary. If the slate has no features yet, it runs the ledger and features steps first. |
-| All day | **Website.** Reads Picks, Historic-Picks, Metrics and Schedule straight from Supabase. There's no API server in between. |
+| Noon to 3 AM ET, every 10 min | **Live games** (`LiveGames`). While a game on the slate is in progress, reads the NHL score feed once and rewrites `Live-Games` with each game's score, clock and goal scorers. Ticks with nothing in progress skip the NHL call. |
+| All day | **Website.** Reads Picks, Historic-Picks, Metrics, Schedule and Live-Games straight from Supabase. There's no API server in between. Visitors' locked picks live in their browser (localStorage) and are matched against Live-Games. |
 
 ## Supabase tables
 
@@ -91,7 +96,8 @@ Every live table has a `-prod` and a `-dev` copy, chosen by the `ENV` setting. T
 | `Historic-Picks` | The top 3 picks for each of the last ~8 days, and whether they scored | ML picks job (today's top 3); pipeline first run grades past days | Website |
 | `Metrics` | Pick accuracy, overall and per season | Pipeline (first run) | Website |
 | `Pick-Results` | Live accuracy record, kept forever: each day's locked #1 pick per Tims group for the model, plus what hgpg and gpg would have picked from the same slate, and whether each scored | ML picks job (the `final` run writes; the first kick of the day grades from `Player-Snapshots`) | `ml/live_accuracy.py` report in each ML picks run's summary |
-| `Schedule` | Today's games and teams | Pipeline (Teams step) | Website |
+| `Schedule` | Today's games and teams | Pipeline (Teams step) | Website, LiveGames |
+| `Live-Games` | One row per game on the current slate: state, period/clock, score and every goal's scorer id | LiveGames (every 10 min while games are on) | Website (locked picks) |
 | `Player-Snapshots` | One row per player per day: stats, injury, projected lineup, opposing goalie, scored or not | Pipeline (Save snapshots; Backfill marks `scored`) | ML picks job (today's rows) |
 | `Working-Players` / `-Teams` / `-Goalies` | Scratch copy of the day's data so later runs don't refetch it | Pipeline | Pipeline |
 | `Lineups-Actual` | One row per player per completed game: real forward line, D pair, PP unit and starting goalie (from NHL shift charts, or the HTML TOI shift reports when the JSON feed is empty), plus the box score line (goals, assists, points, shots, PP goals, PIM; shots against, saves, goals against and the W/L/O decision for goalies) | Pipeline (morning Backfill, re-checks the last 14 days for games still missing lines). Holds every game from 2021-22 on: past seasons were filled once by `smartscore/scripts/backfill_actual_lineups.py` from the season dumps | ML ledger job (copies into the training ledger) |

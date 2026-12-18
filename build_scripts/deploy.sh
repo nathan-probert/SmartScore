@@ -36,6 +36,7 @@ LAMBDA_FUNCTIONS=(
   "SendEmails-$ENV"
   "MLPicksKick-$ENV"
   "LineupWatch-$ENV"
+  "LiveGames-$ENV"
 )
 
 

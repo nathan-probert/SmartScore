@@ -91,7 +91,8 @@ def save_to_db(players, date=None):
     instead of a silently stale table.
     """
     # remove fields that aren't currently show in frontend, plus relational
-    # join keys (team_id etc.) which never existed on the Picks table --
+    # join keys (team_id etc.) which never existed on the Picks table
+    # (team_abbr is kept: the UI's locked picks match it to a game) --
     # Supabase rejects upserts with unknown columns.
     has_goalie_data = any(any(column in player for column in OPP_GOALIE_COLUMNS) for player in players)
     prior_goalies = {}
@@ -107,7 +108,6 @@ def save_to_db(players, date=None):
         player.pop("team_id", None)
         player.pop("opponent_id", None)
         player.pop("season", None)
-        player.pop("team_abbr", None)
         if prior_goalies:
             prior = prior_goalies.get(str(player.get("player_id")))
             if prior:
