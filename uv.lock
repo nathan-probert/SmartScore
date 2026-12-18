@@ -887,7 +887,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0.1,<2.0.0" },
     { name = "pytz", specifier = ">=2024.2,<2025.0" },
     { name = "requests", extras = ["socks"], specifier = ">=2.32.3,<3.0.0" },
-    { name = "smartscore-info-client", git = "https://github.com/nathan-probert/smartscore-info-client.git?rev=55797901478fb6c1f28568cf335a0471a698bcae" },
+    { name = "smartscore-info-client", git = "https://github.com/nathan-probert/smartscore-info-client.git?rev=v3.0.2" },
     { name = "supabase", specifier = ">=2.27.0,<3.0.0" },
     { name = "unidecode", specifier = ">=1.3.8,<2.0.0" },
     { name = "urllib3", specifier = ">=2.6.3,<3.0.0" },
@@ -908,7 +908,7 @@ dev = [
 [[package]]
 name = "smartscore-info-client"
 version = "3.0.2"
-source = { git = "https://github.com/nathan-probert/smartscore-info-client.git?rev=55797901478fb6c1f28568cf335a0471a698bcae#55797901478fb6c1f28568cf335a0471a698bcae" }
+source = { git = "https://github.com/nathan-probert/smartscore-info-client.git?rev=v3.0.2#55797901478fb6c1f28568cf335a0471a698bcae" }
 dependencies = [
     { name = "marshmallow" },
     { name = "requests" },
