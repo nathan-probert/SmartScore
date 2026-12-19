@@ -64,15 +64,13 @@ def get_tims_players():
     return ids
 
 
-def _prior_goalie_values(date):
-    """Today's existing opp_goalie_* values, keyed by player_id.
+def _prior_values(date, columns):
+    """Today's existing values for ``columns``, keyed by player_id.
 
     The publish is a full wipe + reinsert, so a column omitted from the payload
-    is lost (unlike an upsert). When the goalie fetch failed the new rows have
-    no opp_goalie_* keys, so copy them forward from the rows being replaced.
-    Must be called BEFORE the wipe deletes those rows.
+    is lost (unlike an upsert). Must be called BEFORE the wipe deletes the rows.
     """
-    select = "player_id," + ",".join(OPP_GOALIE_COLUMNS)
+    select = "player_id," + ",".join(columns)
     rows = exponential_backoff_supabase_request(f"Picks-{ENV}", select=select, eq=("date", date)) or []
     return {str(row.get("player_id")): row for row in rows}
 
@@ -83,8 +81,9 @@ def save_to_db(players, date=None):
     Deletes ALL rows then inserts the payload starting at id 1: the write helper
     treats an unscoped POST as "clear the table before inserting new data", and
     the downstream reader (and the site) assume the table holds only today's
-    picks. ``date`` is only used to carry prior goalie values forward when the
-    goalie fetch failed.
+    picks. ``date`` is used to carry today's prior values forward: the ML stat
+    (until SmartScoreML refills it) and, when the goalie fetch failed, the
+    opp_goalie_* columns.
 
     After the write the published row count is verified against the payload so
     a partial/failed write surfaces as a hard error (failing the AWS step)
@@ -94,11 +93,19 @@ def save_to_db(players, date=None):
     # join keys (team_id etc.) which never existed on the Picks table
     # (team_abbr is kept: the UI's locked picks match it to a game) --
     # Supabase rejects upserts with unknown columns.
+    # Columns to copy forward from the rows being replaced:
+    # - stat: SmartScoreML fills it a few minutes after each publish (its
+    #   stat_update pass). Without the carry every intraday refresh (LineupWatch,
+    #   game-start restarts) leaves the site at 0% for everyone until then.
+    # - opp_goalie_*: only when the goalie fetch failed and the payload has none.
     has_goalie_data = any(any(column in player for column in OPP_GOALIE_COLUMNS) for player in players)
-    prior_goalies = {}
-    if date and players and not has_goalie_data:
+    carry_columns = ["stat"] if any(player.get("stat") is None for player in players) else []
+    if not has_goalie_data:
+        carry_columns.extend(OPP_GOALIE_COLUMNS)
+    prior_rows = {}
+    if date and players and carry_columns:
         # read the rows being replaced before the wipe takes them away
-        prior_goalies = _prior_goalie_values(date)
+        prior_rows = _prior_values(date, carry_columns)
 
     for i, player in enumerate(players):
         player.pop("home", None)
@@ -108,9 +115,11 @@ def save_to_db(players, date=None):
         player.pop("team_id", None)
         player.pop("opponent_id", None)
         player.pop("season", None)
-        if prior_goalies:
-            prior = prior_goalies.get(str(player.get("player_id")))
-            if prior:
+        prior = prior_rows.get(str(player.get("player_id")))
+        if prior:
+            if player.get("stat") is None and prior.get("stat") is not None:
+                player["stat"] = prior["stat"]
+            if not has_goalie_data:
                 for column in OPP_GOALIE_COLUMNS:
                     if column in prior:
                         player[column] = prior[column]
