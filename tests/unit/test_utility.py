@@ -430,3 +430,36 @@ def test_save_to_db_preserves_legacy_stat(mock_request, mock_count):
     posted = mock_request.call_args.kwargs["json_data"]
     assert posted[0]["legacy_stat"] == 0.42
     assert posted[0]["legacy_stat"] == posted[0]["stat"]
+
+
+@patch("utility.count_picks_for_date", return_value=3)
+@patch("utility.exponential_backoff_supabase_request")
+def test_save_to_db_carries_forward_todays_stat(mock_request, mock_count):
+    """An intraday refresh must keep the ML stat until SmartScoreML refills it, not blank it to 0%."""
+    prior = [{"player_id": 11, "stat": 0.37}, {"player_id": 12, "stat": None}]
+    mock_request.side_effect = [prior, None]  # prior read, POST
+
+    players = [
+        {"id": 1, "date": "2026-04-15", "player_id": 11, "opp_goalie_name": "G"},
+        {"id": 2, "date": "2026-04-15", "player_id": 12, "opp_goalie_name": "G"},
+        {"id": 3, "date": "2026-04-15", "player_id": 13, "opp_goalie_name": "G"},  # new call-up
+    ]
+    save_to_db(players, "2026-04-15")
+
+    assert mock_request.call_args_list[0].kwargs["select"] == "player_id,stat"
+    posted = mock_request.call_args.kwargs["json_data"]
+    assert posted[0]["stat"] == 0.37
+    assert posted[1].get("stat") is None
+    assert "stat" not in posted[2]
+    assert posted[0]["opp_goalie_name"] == "G"
+
+
+@patch("utility.count_picks_for_date", return_value=1)
+@patch("utility.exponential_backoff_supabase_request")
+def test_save_to_db_new_stat_wins_over_prior(mock_request, mock_count):
+    """A payload that already carries a stat is published as is, with no prior read."""
+    players = [{"id": 1, "date": "2026-04-15", "player_id": 11, "stat": 0.2, "opp_goalie_name": "G"}]
+    save_to_db(players, "2026-04-15")
+
+    assert mock_request.call_count == 1  # just the POST
+    assert mock_request.call_args.kwargs["json_data"][0]["stat"] == 0.2
